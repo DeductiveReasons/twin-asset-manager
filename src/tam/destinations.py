@@ -9,9 +9,15 @@ record, and nothing leaves.
 Kinds (KINDS), and what each takes:
 - braze     Braze. An email becomes an email template (POST /templates/email/create, then .../update for the same
             template when it's sent again); a content block becomes a Braze Content Block (/content_blocks/create,
-            .../update). Images stay where they are: the HTML points at their public addresses.
+            .../update). Images stay where they are: the HTML points at their public addresses. Its tagging goes
+            along as Braze tags (delivery.tagging): its own tags and, with tag_filing, its filing (customer stage,
+            objective, lifecycle journey, program, journey). Braze has no API to make a tag, and refuses a request
+            naming one it doesn't have: then the asset is sent without tags and the delivery says which to add.
 - lob       Lob. A mail piece's sides become Lob HTML templates (POST /v1/templates; sent again, a new version of
             the same template, published), with {{first_name}} and {{last_name}} left as Lob merge variables.
+- meta      Meta Ads. An ad's images (or one image) go into an ad account's image library (POST
+            /act_<ad account>/adimages), each coming back with the image hash an ad creative is built from in Ads
+            Manager. The key is a system user's access token with ads_management.
 - webhook   Any tool or partner with an API that takes JSON (a print vendor, an agency, an automation such as Zapier
             or Workato, your own service): one POST per asset with the whole package (delivery.package).
 - share     A package link: the asset as a ZIP (HTML, images, the proof PDF, a manifest) behind a link that works
@@ -30,18 +36,26 @@ from urllib.parse import urlsplit
 
 from .common import Problem, iso, log, new_id
 
-ASSET_TYPES = ("email", "direct_mail", "image", "content_block")
-TYPE_NAMES = {"email": "Emails", "direct_mail": "Direct mail", "image": "Images", "content_block": "Content blocks"}
+ASSET_TYPES = ("email", "direct_mail", "ad", "image", "content_block")
+TYPE_NAMES = {"email": "Emails", "direct_mail": "Direct mail", "ad": "Ads", "image": "Images", "content_block": "Content blocks"}
+META_ENDPOINT = "https://graph.facebook.com"
+AD_ACCOUNT = re.compile(r"^(act_)?[0-9]{5,20}$")
+API_VERSION = re.compile(r"^v[0-9]{1,2}\.[0-9]$")
 BRAZE_ENDPOINT = re.compile(r"^https://rest\.[a-z0-9-]+\.braze\.(com|eu)$")
 LOB_ENDPOINT = "https://api.lob.com/v1"
 KINDS = {
     "braze": {"name": "Braze", "accepts": ("email", "content_block"), "key": True,
               "about": "Emails become Braze email templates and content blocks become Braze Content Blocks, updated in place when sent again.",
               "fields": [("rest_endpoint", "endpoint", "REST endpoint", "https://rest.iad-01.braze.com"),
-                         ("send_tags", "bool", "Send the asset's tags too (each must already exist in Braze, or Braze refuses the request)", False)]},
+                         ("send_tags", "bool", "Send the asset's tags as Braze tags", True),
+                         ("tag_filing", "bool", "Send its filing as Braze tags too: customer stage, objective, lifecycle journey, program and journey", True)]},
     "lob": {"name": "Lob", "accepts": ("direct_mail",), "key": True,
             "about": "A mail piece's front and back (or a letter) become Lob HTML templates, a new published version each time it's sent again.",
             "fields": []},
+    "meta": {"name": "Meta Ads", "accepts": ("ad", "image"), "key": True,
+             "about": "An ad's images go into a Meta ad account's image library, ready to build the ad from in Ads Manager. Its words and tagged landing page are on the delivery to copy.",
+             "fields": [("ad_account_id", "text", "Ad account id (the number in Ads Manager, with or without act_)", ""),
+                        ("api_version", "text", "Graph API version (empty: v21.0; use a current one)", "")]},
     "webhook": {"name": "API endpoint", "accepts": ASSET_TYPES, "key": True,
                 "about": "Any tool or partner that takes JSON: a print vendor, an agency, an automation (Zapier, Workato) or your own service. One POST per asset.",
                 "fields": [("endpoint", "endpoint", "Endpoint", "https://partner.example.com/assets"),
@@ -116,12 +130,21 @@ def _settings(kind, given, current=None):
             out[k] = str(v or "").strip()[:200]
             if k == "auth_header" and out[k] and not HEADER_NAME.match(out[k]):
                 raise Problem(400, "The header's name is letters, numbers and dashes (like X-Api-Key).")
+            if k == "ad_account_id" and out[k]:
+                if not AD_ACCOUNT.match(out[k]):
+                    raise Problem(400, "The ad account id is the number in Ads Manager's address (act=1234567890).")
+                out[k] = out[k] if out[k].startswith("act_") else f"act_{out[k]}"
+            if k == "api_version" and out[k] and not API_VERSION.match(out[k]):
+                raise Problem(400, "The Graph API version looks like v21.0.")
     for k, (_, default) in known.items():
         out.setdefault(k, default if not isinstance(default, str) or not default.startswith("https://") else "")
     return out
 
 
 def endpoint_of(d):
+    if d["kind"] == "meta":  # an address only once it knows which ad account
+        s = d.get("settings") or {}
+        return f"{META_ENDPOINT}/{s.get('api_version') or 'v21.0'}/{s['ad_account_id']}" if s.get("ad_account_id") else ""
     return LOB_ENDPOINT if d["kind"] == "lob" else d["settings"].get("rest_endpoint" if d["kind"] == "braze" else "endpoint") or ""
 
 
@@ -272,6 +295,9 @@ def test(ctx, did):
         if d["kind"] == "lob":
             call(ctx, d, "GET", "/templates?limit=1")
             return {"ok": True, "message": "Lob answered."}
+        if d["kind"] == "meta":
+            got = call(ctx, d, "GET", "?fields=name,account_status")
+            return {"ok": True, "message": f"Meta answered: ad account {got.get('name') or d['settings'].get('ad_account_id')}."}
         call(ctx, d, "POST", "", {"event": "ping", "sent_at": iso(ctx.clock()), "from": "Twin Asset Manager"})
         return {"ok": True, "message": "The endpoint took a ping (event: ping)."}
     except Refused as err:

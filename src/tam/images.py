@@ -151,6 +151,9 @@ def usage_map(ctx):
         name = m.get("name") or m.get("subject") or m["sk"]
         if m.get("channel") == "direct_mail":
             add_use((m.get("creative") or {}).get("image_asset_id"), "direct mail", m["sk"], name)
+        elif m.get("channel") == "ad":
+            for i in m.get("images") or []:
+                add_use(i.get("asset_id"), "ad", m["sk"], name)
         else:
             for aid in assets_used(m):
                 add_use(aid, "email", m["sk"], name)

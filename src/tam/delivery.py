@@ -12,6 +12,10 @@ and sends it to each destination chosen. For each it:
 
 A destination without a key is a dry run: the request is written out instead of sent, and the delivery says so.
 
+Tagging goes with every asset (tagging): its own tags and its filing. A content block has no filing of its own; sent
+along with an email (deliver's blocks: "named" or "all"), it takes that email's, so the block and the email are found
+under the same tags at the destination.
+
 Links handed out (a mail piece's proof PDF, a package's ZIP) are <site>/p/<token>: a random token, nothing about the
 asset in it, good until it expires (PUB / <token>)."""
 import datetime as dt
@@ -63,10 +67,10 @@ def _safe(name):
 
 def _asset(ctx, asset_type, asset_id):
     """(the record, its name, its version) for any kind of asset."""
-    if asset_type in ("email", "direct_mail"):
+    if asset_type in messages.CHANNELS:
         m = ctx.repo.get("MSG", asset_id)
         if not m or m.get("channel") != asset_type:
-            raise Problem(404, f"No such {'mail piece' if asset_type == 'direct_mail' else 'email'}.")
+            raise Problem(404, f"No such {'mail piece' if asset_type == 'direct_mail' else asset_type}.")
         return m, m.get("name") or m.get("subject") or asset_id, int(m.get("version") or 1)
     if asset_type == "image":
         a = ctx.repo.get("ASSET", asset_id)
@@ -81,16 +85,53 @@ def _asset(ctx, asset_type, asset_id):
     raise Problem(400, f"An asset is one of {', '.join(dest.ASSET_TYPES)}.")
 
 
-def package(ctx, asset_type, asset_id, brand=None, files=False):
+def filing_of(rec):
+    """A message's filing, the fields it has: {stage, objective, lifecycle, program, journey}."""
+    return {f: rec[f] for f in tags.FILING if rec.get(f)}
+
+
+def tagging(rec, filing=None, with_filing=True):
+    """The names an asset is tagged with at a destination, in order, no doubles (whatever the letter case): its own
+    tags, then its filing (its own, or the email's it's sent along with)."""
+    out, seen = [], set()
+    filed = filing if filing is not None else filing_of(rec)
+    for t in list(rec.get("tags") or []) + (list(filed.values()) if with_filing else []):
+        t = str(t).strip()
+        if t and t.lower() not in seen:
+            seen.add(t.lower())
+            out.append(t)
+    return out
+
+
+def email_blocks(ctx, m, which="all"):
+    """The content blocks an email is built from, once each, as library records: its subject line and preheader, then
+    its blocks in order (dividers and spacers aside). which "named": only the ones a person made or named."""
+    lib = blockslib.library_map(ctx)
+    by_content = blockslib._by_content(lib)
+    ids = [by_content.get(blockslib.exact_key(blockslib.line_block(t, text))) for t, text in blockslib.lines_of(m)]
+    ids += [b.get("content_block_id") for b in m.get("blocks") or [] if not m.get("html_override")]
+    out = []
+    for cb in dict.fromkeys(i for i in ids if i in lib):
+        r = lib[cb]
+        if (r.get("block") or {}).get("type") in ("divider", "spacer") or (which == "named" and r.get("auto")):
+            continue
+        out.append(r)
+    return out
+
+
+def package(ctx, asset_type, asset_id, brand=None, files=False, filing=None):
     """Everything a destination needs to use the asset: {"asset": what it is, its ids, version, filing and tags,
     "brand": who it's rendered for, "<asset_type>": the thing itself}. With files, also "files": [(name, bytes,
-    content type)] for a ZIP (the HTML, the images it uses, a mail piece's proof PDF and QR code)."""
+    content type)] for a ZIP (the HTML, the images it uses, a mail piece's proof PDF and QR code). filing: the filing
+    of the email a content block is sent along with."""
     rec, name, version = _asset(ctx, asset_type, asset_id)
-    pk = {"asset": {"type": asset_type, "id": asset_id, "name": name, "version": version, "tags": rec.get("tags") or []},
+    filed = filing if filing is not None else filing_of(rec)
+    pk = {"asset": {"type": asset_type, "id": asset_id, "name": name, "version": version, "tags": rec.get("tags") or [], "filing": filed,
+                    "tagging": tagging(rec, filed)},
           "brand": {"id": brand["id"], "name": brand["name"]} if brand else None}
     out_files = []
     urls = images.asset_url(ctx)
-    if asset_type in ("email", "direct_mail"):
+    if asset_type in messages.CHANNELS:
         pk["asset"].update(status=rec.get("status"), description=rec.get("description") or "", **{f: rec.get(f) or "" for f in tags.FILING})
     if asset_type == "email":
         links = []
@@ -127,6 +168,13 @@ def package(ctx, asset_type, asset_id, brand=None, files=False):
             out_files.append(("proof.pdf", pdf, "application/pdf"))
             if d["tracking_url"]:
                 out_files.append(("qr.png", mail.qr_png(d["tracking_url"]), "image/png"))
+    elif asset_type == "ad":
+        c = messages.ad_creative(ctx, rec, brand)
+        pk["ad"] = {"message_id": asset_id, **c}
+        if files:
+            copy = [f"{k.replace('_', ' ').capitalize()}: {c[k]}" for k in ("platform_name", "headline", "primary_text", "description", "cta", "landing_url", "tracking_url") if c.get(k)]
+            out_files.append(("ad.txt", "\n".join(copy + [""] + [f"{i['placement_name']}: images/{i['asset_id']}-... ({i['width']}x{i['height']})" for i in c["images"]]).encode("utf-8"), "text/plain"))
+            out_files += _image_files(ctx, [i["asset_id"] for i in c["images"]])
     elif asset_type == "image":
         pk["image"] = {"asset_id": asset_id, "url": urls(asset_id), "content_type": rec.get("content_type"), "width": rec.get("width"), "height": rec.get("height"),
                        "bytes": rec.get("size"), "alt": rec.get("alt") or ""}
@@ -182,7 +230,8 @@ def requests_for(ctx, d, pk, remote):
     ids the destination gave this asset the last time ({} the first time), which is what makes it an update."""
     a, kind, t = pk["asset"], d["kind"], pk["asset"]["type"]
     label = a["name"] + (f" [{pk['brand']['name']}]" if pk["brand"] else "")
-    send_tags = {"tags": a["tags"]} if d["settings"].get("send_tags") and a["tags"] else {}
+    names = braze_tags(d, a) if kind == "braze" else []
+    send_tags = {"tags": names} if names else {}
     if kind == "braze" and t == "email":
         e = pk["email"]
         body = {"template_name": label[:100], "subject": e["subject"], "body": e["html"], "preheader": e["preheader"], **send_tags}
@@ -191,7 +240,9 @@ def requests_for(ctx, d, pk, remote):
         return [("POST", "/templates/email/create", body, "template")]
     if kind == "braze" and t == "content_block":
         c = pk["content_block"]
-        body = {"name": _braze_name(label), "description": f"{a['id']} v{a['version']} from the Twin Asset Manager"[:250], "content": c["html"], "state": "active", **send_tags}
+        filed = " > ".join(v for v in (a["filing"].get(f) for f in ("stage", "objective", "lifecycle")) if v)
+        about = [f"{a['id']} v{a['version']} from the Twin Asset Manager", filed, a["filing"].get("program"), a["filing"].get("journey") and f"Journey: {a['filing']['journey']}"]
+        body = {"name": _braze_name(label), "description": ". ".join(x for x in about if x)[:250], "content": c["html"], "state": "active", **send_tags}
         if remote.get("content_block_id"):
             return [("POST", "/content_blocks/update", {"content_block_id": remote["content_block_id"], **body}, "block")]
         return [("POST", "/content_blocks/create", body, "block")]
@@ -212,9 +263,26 @@ def requests_for(ctx, d, pk, remote):
         if not out:
             raise dest.Refused("Not sent: this piece has no HTML design (it's printed from the partner's own template).")
         return out
+    if kind == "meta" and t in ("ad", "image"):
+        import base64
+        ids = [i["asset_id"] for i in pk["ad"]["images"]] if t == "ad" else [a["id"]]
+        out = []
+        for aid in ids:  # each image into the ad account's library; its hash comes back
+            img = ctx.repo.get("ASSET", aid)
+            out.append(("POST", "/adimages", {"name": img["key"].rsplit("/", 1)[-1], "bytes": base64.b64encode(ctx.assets.read(img["key"])).decode()}, f"image:{aid}"))
+        return out
     if kind == "webhook":
         return [("POST", "", {"event": "asset.delivered", **{k: v for k, v in pk.items() if k != "files"}}, "asset")]
     raise dest.Refused(f"{dest.KINDS[kind]['name']} doesn't take {dest.TYPE_NAMES[t].lower()}.")
+
+
+def braze_tags(d, asset):
+    """The Braze tags an asset goes with, by the destination's settings: its own tags (send_tags), and its filing
+    (tag_filing). asset: a package's "asset"."""
+    s = d.get("settings") or {}
+    if not s.get("send_tags", True):
+        return []
+    return tagging({"tags": asset.get("tags")}, asset.get("filing") or {}, with_filing=s.get("tag_filing", True) is not False)
 
 
 def _trim(v, n=1500):
@@ -228,13 +296,14 @@ def _trim(v, n=1500):
     return v
 
 
-def _send_one(ctx, d, asset_type, asset_id, brand):
-    """Sends to one destination. Returns the delivery's fields: status, detail, remote, requests, link..."""
+def _send_one(ctx, d, asset_type, asset_id, brand, filing=None):
+    """Sends to one destination. Returns the delivery's fields: status, detail, remote, requests, link, and for Braze
+    tags_sent and tags_dropped (the tags it went with, and the ones Braze doesn't have yet)."""
     link_key = f"{d['sk']}#{(brand or {}).get('id') or '-'}"
     last = ctx.repo.get(f"SENT#{asset_id}", link_key) or {}
     remote = dict(last.get("remote") or {})
     if d["kind"] == "share":
-        pk = package(ctx, asset_type, asset_id, brand, files=True)
+        pk = package(ctx, asset_type, asset_id, brand, files=True, filing=filing)
         data = _zip(pk)
         did = new_id("dlv")
         name = f"{_safe(pk['asset']['name'])}-v{pk['asset']['version']}.zip"
@@ -244,28 +313,23 @@ def _send_one(ctx, d, asset_type, asset_id, brand):
         url, expires = publish(ctx, key, name, "application/zip", days, did)
         return {"id": did, "status": "sent", "detail": f"A package of {len(pk['files']) + 1} files ({len(data) // 1024 + 1:,} KB), behind a link that works until {expires[:10]}.",
                 "link": url, "link_expires_at": expires, "remote": {}, "requests": [], "package": pk}
-    pk = package(ctx, asset_type, asset_id, brand)
+    pk = package(ctx, asset_type, asset_id, brand, filing=filing)
     reqs = requests_for(ctx, d, pk, remote)
+    names = braze_tags(d, pk["asset"]) if d["kind"] == "braze" else []
     base = dest.endpoint_of(d) or "(no endpoint yet)"
     shown = [{"method": m, "url": base + path, "body": _trim(body)} for m, path, body, _ in reqs]
     if not dest.is_live(ctx, d):
         key = f"outbox/{iso(ctx.clock())[:10]}/{d['sk']}/{new_id('req')}.json"
         ctx.files.put(key, json.dumps([{"method": m, "url": base + path, "body": body} for m, path, body, _ in reqs], indent=1), "application/json")
         return {"status": "dry_run", "detail": f"Dry run: {d['name']} has no API key, so the request was written out instead of sent ({key}).",
-                "remote": remote, "requests": shown, "package": pk}
-    said = []
+                "remote": remote, "requests": shown, "package": pk, "tags_sent": names, "tags_dropped": []}
+    said, dropped = [], []
     for method, path, body, what in reqs:
-        try:
+        if d["kind"] == "braze":
+            got, body, dropped = _braze_call(ctx, d, path, body, what, remote, said)
+            names = body.get("tags") or []
+        else:
             got = dest.call(ctx, d, method, path, body)
-        except dest.Refused as err:
-            if d["kind"] == "braze" and path.endswith("/update"):  # the template was deleted in Braze: make it again
-                made = "/templates/email/create" if what == "template" else "/content_blocks/create"
-                body = {k: v for k, v in body.items() if k not in ("email_template_id", "content_block_id")}
-                got = dest.call(ctx, d, "POST", made, body)
-                said.append(f"Braze no longer had it ({str(err)[:80]}), so it was made again.")
-                remote.pop("email_template_id", None), remote.pop("content_block_id", None)
-            else:
-                raise
         if d["kind"] == "braze":
             for k in ("email_template_id", "content_block_id"):
                 if got.get(k):
@@ -277,18 +341,85 @@ def _send_one(ctx, d, asset_type, asset_id, brand):
                     dest.call(ctx, d, "POST", f"/templates/{remote[side]}", {"published_version": got["id"]})
             elif got.get("id"):
                 remote[what] = got["id"]
+        elif d["kind"] == "meta":
+            for v in (got.get("images") or {}).values():
+                if isinstance(v, dict) and v.get("hash"):
+                    remote[f"image hash {what.split(':', 1)[1]}"] = v["hash"]
         elif got.get("id"):
             remote["id"] = str(got["id"])[:120]
     ids = ", ".join(f"{k.replace('_', ' ')} {v}" for k, v in remote.items())
     detail = {"braze": "Updated in Braze" if last.get("remote") and not said else "Created in Braze", "lob": "Lob templates " + ("updated" if last.get("remote") else "created"),
-              "webhook": f"Posted to {dest._host(base)}"}[d["kind"]]
-    return {"status": "sent", "detail": " ".join([f"{detail}{': ' + ids if ids else ''}."] + said), "remote": remote, "requests": shown, "package": pk}
+              "meta": f"{len(reqs)} image{'s' if len(reqs) != 1 else ''} put in the Meta ad account's image library", "webhook": f"Posted to {dest._host(base)}"}[d["kind"]]
+    if d["kind"] == "braze" and names:
+        said.insert(0, f"Tagged {', '.join(names)}.")
+    return {"status": "sent", "detail": " ".join([f"{detail}{': ' + ids if ids else ''}."] + said), "remote": remote, "requests": shown, "package": pk,
+            "tags_sent": names, "tags_dropped": dropped}
+
+
+def _braze_call(ctx, d, path, body, what, remote, said):
+    """One Braze request, with the two things that can be put right here. A template or block Braze no longer has (an
+    update refused) is made again. Tags Braze doesn't have (it has no API to make one, and refuses the whole request)
+    are left off: the asset goes without them, and the delivery says which to add in Braze. Returns (Braze's answer,
+    the body that went, the tags left off)."""
+    dropped = []
+    for _ in range(3):
+        try:
+            return dest.call(ctx, d, "POST", path, body), body, dropped
+        except dest.Refused as err:
+            if body.get("tags") and "tag" in str(err).lower():
+                dropped, body = body["tags"], {k: v for k, v in body.items() if k != "tags"}
+                said.append(f"Braze doesn't have all of these tags yet, so it went without tags: {', '.join(dropped)}. Add them in Braze (Settings > Tags), then send it again.")
+            elif path.endswith("/update"):
+                path = "/templates/email/create" if what == "template" else "/content_blocks/create"
+                body = {k: v for k, v in body.items() if k not in ("email_template_id", "content_block_id")}
+                said.append(f"Braze no longer had it ({str(err)[:80]}), so it was made again.")
+                remote.pop("email_template_id", None), remote.pop("content_block_id", None)
+            else:
+                raise
+    return dest.call(ctx, d, "POST", path, body), body, dropped
+
+
+def _deliver_one(ctx, d, asset_type, asset_id, brand, note, filing=None, along=""):
+    """One asset to one destination, written to the record whatever happens. along: the email it's sent along with."""
+    _, name, version = _asset(ctx, asset_type, asset_id)
+    t = iso(ctx.clock())
+    row = {"id": new_id("dlv"), "at": t, "by": ctx.user, "asset_type": asset_type, "asset_id": asset_id, "asset_name": name, "asset_version": version,
+           "destination_id": d["sk"], "destination_name": d["name"], "kind": d["kind"], "brand_id": (brand or {}).get("id") or "",
+           "brand_name": (brand or {}).get("name") or "", "note": note, "sent_with": along}
+    try:
+        if asset_type not in dest.KINDS[d["kind"]]["accepts"]:
+            raise dest.Refused(f"{dest.KINDS[d['kind']]['name']} doesn't take {dest.TYPE_NAMES[asset_type].lower()}.")
+        got = _send_one(ctx, d, asset_type, asset_id, brand, filing)
+        got.pop("package", None)
+        row.update(got)
+    except dest.Refused as err:
+        row.update(status="failed", detail=str(err), remote={}, requests=[])
+    except Problem as err:
+        row.update(status="failed", detail=err.message, remote={}, requests=[])
+    ctx.repo.put({"pk": "DELIVERY", "sk": f"{t}#{row['id']}", **row})
+    if row["status"] != "failed":
+        ctx.repo.put({"pk": f"SENT#{asset_id}", "sk": f"{d['sk']}#{row['brand_id'] or '-'}", "destination_id": d["sk"], "brand_id": row["brand_id"], "brand_name": row["brand_name"],
+                      "version": version, "at": t, "by": ctx.user, "status": row["status"], "remote": row.get("remote") or {}, "delivery_id": row["id"], "link": row.get("link") or "",
+                      "tags_sent": row.get("tags_sent") or [], "tags_dropped": row.get("tags_dropped") or []})
+    log("delivery", id=row["id"], asset=asset_id, destination=d["sk"], status=row["status"], by=ctx.user)
+    return row
+
+
+def preview(ctx, asset_type, asset_id):
+    """Before sending: the tagging the asset goes with, and (an email) how many content blocks it's built from."""
+    rec, _, _ = _asset(ctx, asset_type, asset_id)
+    out = {"tags": rec.get("tags") or [], "filing": filing_of(rec), "tagging": tagging(rec)}
+    if asset_type == "email":
+        out["blocks"] = {"named": len(email_blocks(ctx, rec, "named")), "all": len(email_blocks(ctx, rec, "all"))}
+    return out
 
 
 def deliver(ctx, body):
     """Sends one asset to one or more destinations. body: {asset_type, asset_id, destination_ids: [...], brand_id,
-    note}. Returns {"deliveries": [...]}: one per destination, sent, a dry run or failed (one failing doesn't stop
-    the others)."""
+    note, blocks}. blocks (an email): "named" or "all" also sends the content blocks it's built from (the ones a
+    person named, or every one) to each destination that takes content blocks, filed as the email is. Returns
+    {"deliveries": [...]}: one per asset and destination, sent, a dry run or failed (one failing doesn't stop the
+    others)."""
     body = body if isinstance(body, dict) else {}
     asset_type, asset_id = body.get("asset_type"), str(body.get("asset_id") or "")
     rec, name, version = _asset(ctx, asset_type, asset_id)
@@ -296,33 +427,22 @@ def deliver(ctx, body):
     if not isinstance(ids, list) or not ids:
         raise Problem(400, "Choose at least one destination.")
     brand = kit.brand(ctx, body.get("brand_id"))
-    if asset_type in ("email", "direct_mail"):
+    if asset_type in messages.CHANNELS:
         stops = [c["text"] for c in messages.checks(ctx, rec) if c["level"] == "stop"]
         if stops:
             raise Problem(409, "Not ready to send: " + " ".join(stops))
+    which = body.get("blocks") if asset_type == "email" and body.get("blocks") in ("named", "all") else ""
+    note = str(body.get("note") or "").strip()[:300]
+    dests = [dest.load(ctx, str(did)) for did in ids[:20]]
     out = []
-    for did in ids[:20]:
-        d = dest.load(ctx, str(did))
-        t = iso(ctx.clock())
-        row = {"id": new_id("dlv"), "at": t, "by": ctx.user, "asset_type": asset_type, "asset_id": asset_id, "asset_name": name, "asset_version": version,
-               "destination_id": d["sk"], "destination_name": d["name"], "kind": d["kind"], "brand_id": (brand or {}).get("id") or "",
-               "brand_name": (brand or {}).get("name") or "", "note": str(body.get("note") or "").strip()[:300]}
-        try:
-            if asset_type not in dest.KINDS[d["kind"]]["accepts"]:
-                raise dest.Refused(f"{dest.KINDS[d['kind']]['name']} doesn't take {dest.TYPE_NAMES[asset_type].lower()}.")
-            got = _send_one(ctx, d, asset_type, asset_id, brand)
-            got.pop("package", None)
-            row.update(got)
-        except dest.Refused as err:
-            row.update(status="failed", detail=str(err), remote={}, requests=[])
-        except Problem as err:
-            row.update(status="failed", detail=err.message, remote={}, requests=[])
-        ctx.repo.put({"pk": "DELIVERY", "sk": f"{t}#{row['id']}", **row})
-        if row["status"] != "failed":
-            ctx.repo.put({"pk": f"SENT#{asset_id}", "sk": f"{d['sk']}#{row['brand_id'] or '-'}", "destination_id": d["sk"], "brand_id": row["brand_id"], "brand_name": row["brand_name"],
-                          "version": version, "at": t, "by": ctx.user, "status": row["status"], "remote": row.get("remote") or {}, "delivery_id": row["id"], "link": row.get("link") or ""})
-        log("delivery", id=row["id"], asset=asset_id, destination=d["sk"], status=row["status"], by=ctx.user)
-        out.append(row)
+    if which:  # its content blocks first, so they're at the destination before the email built from them
+        filed = filing_of(rec)
+        for r in email_blocks(ctx, rec, which):
+            for d in dests:
+                if "content_block" in dest.KINDS[d["kind"]]["accepts"] and d["kind"] != "share":  # a package link already has the whole email
+                    out.append(_deliver_one(ctx, d, "content_block", r["sk"], brand, note, filed, along=asset_id))
+    for d in dests:
+        out.append(_deliver_one(ctx, d, asset_type, asset_id, brand, note))
     return {"deliveries": out}
 
 
@@ -334,7 +454,8 @@ def sent_to(ctx, asset_id, version):
         d = names.get(s["destination_id"])
         out.append({"destination_id": s["destination_id"], "destination_name": d["name"] if d else "(a deleted destination)", "kind": d["kind"] if d else "",
                     "brand_id": s.get("brand_id") or "", "brand_name": s.get("brand_name") or "", "version": s.get("version"), "at": s.get("at"), "by": s.get("by"),
-                    "status": s.get("status"), "remote": s.get("remote") or {}, "link": s.get("link") or "", "current": int(s.get("version") or 0) == int(version or 1)})
+                    "status": s.get("status"), "remote": s.get("remote") or {}, "link": s.get("link") or "", "current": int(s.get("version") or 0) == int(version or 1),
+                    "tags_sent": s.get("tags_sent") or [], "tags_dropped": s.get("tags_dropped") or []})
     return sorted(out, key=lambda s: s["at"] or "", reverse=True)
 
 
@@ -355,7 +476,7 @@ def list_deliveries(ctx, q=None, limit=300):
 
 def out_of_date(ctx):
     """Every asset a destination has an older version of: what to send again."""
-    versions = {m["sk"]: (m, "direct_mail" if m.get("channel") == "direct_mail" else "email") for m in ctx.repo.query("MSG")}
+    versions = {m["sk"]: (m, m.get("channel") or "email") for m in ctx.repo.query("MSG")}
     versions.update({c["sk"]: (c, "content_block") for c in ctx.repo.query("CBLOCK")})
     out = []
     for aid, (rec, kind) in versions.items():

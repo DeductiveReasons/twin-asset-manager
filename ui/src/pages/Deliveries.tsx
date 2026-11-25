@@ -25,7 +25,7 @@ export default function Deliveries({ asset }: { asset?: string }) {
       <div className="filters">
         <input placeholder="Search by asset, destination, person or id" value={f.search} onChange={(e) => setF({ ...f, search: e.target.value })} style={{ minWidth: 300 }} />
         <select value={f.destination_id} onChange={(e) => setF({ ...f, destination_id: e.target.value })}><option value="">Every destination</option>{dests.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}</select>
-        <select value={f.asset_type} onChange={(e) => setF({ ...f, asset_type: e.target.value })}><option value="">Every kind of asset</option>{['email', 'direct_mail', 'image', 'content_block'].map((t) => <option key={t} value={t}>{channelName(t)}</option>)}</select>
+        <select value={f.asset_type} onChange={(e) => setF({ ...f, asset_type: e.target.value })}><option value="">Every kind of asset</option>{['email', 'direct_mail', 'ad', 'image', 'content_block'].map((t) => <option key={t} value={t}>{channelName(t)}</option>)}</select>
         <select value={f.status} onChange={(e) => setF({ ...f, status: e.target.value })}><option value="">Sent, dry runs and failed</option><option value="sent">Sent</option><option value="dry_run">Dry runs</option><option value="failed">Failed</option></select>
       </div>
       {rows === null ? <div className="empty">Loading…</div> : rows.length === 0 ? <div className="panel empty">Nothing has been sent{Object.values(f).some(Boolean) || asset ? ' that matches' : ' yet. Open a message and use Send'}.</div> : (

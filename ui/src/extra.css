@@ -27,3 +27,5 @@ pre.req { background: #0f172a; color: #e2e8f0; border-radius: 10px; padding: 12p
 .pill, .tag { white-space: nowrap; }
 .html-field > span.row { display: flex; align-items: baseline; }
 .html-field .count { margin-left: auto; font-weight: 400; }
+.ad-thumb { width: 100%; max-height: 150px; object-fit: cover; border-radius: 8px; }
+.field > span.row { display: flex; align-items: baseline; gap: 8px; }

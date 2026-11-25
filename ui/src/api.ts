@@ -43,16 +43,19 @@ export type LibraryBlock = { content_block_id: string; name: string; block: Bloc
 export type Utm = { source: string; medium: string; campaign: string; content: string; term: string };
 export type LinkTracking = Utm & { enabled: boolean };
 export type SentTo = { destination_id: string; destination_name: string; kind: string; brand_id: string; brand_name: string; version: number; at: string; by: string;
-  status: string; remote: Record<string, string>; link: string; current: boolean };
+  status: string; remote: Record<string, string>; link: string; current: boolean; tags_sent?: string[]; tags_dropped?: string[] };
 export type Check = { level: 'stop' | 'warn'; text: string };
 export type Filing = { stage: string; objective: string; lifecycle: string; program: string; journey: string };
-export type Message = Filing & { id: string; channel: 'email' | 'direct_mail'; name: string; description: string; status: string; version: number; tags: string[];
+export type AdImage = { asset_id: string; placement: string };
+export type Message = Filing & { id: string; channel: 'email' | 'direct_mail' | 'ad'; name: string; description: string; status: string; version: number; tags: string[];
   created_at: string; created_by: string; updated_at: string; updated_by: string; sent_to: SentTo[]; checks?: Check[]; tracking?: Record<string, string> | null;
   // an email
   subject?: string; preheader?: string; blocks?: Block[] | number; footer?: string; html_override?: string; header_id?: string; footer_id?: string; link_tracking?: LinkTracking; custom_html?: boolean;
   // a mail piece
   mail_type?: 'postcard' | 'letter'; size?: string; front_html?: string; back_html?: string; html?: string; template_id?: string; back_template_id?: string; landing_url?: string;
-  utm?: Utm; creative?: { headline: string; offer_code: string; image_asset_id: string }; print_copy?: string };
+  utm?: Utm; creative?: { headline: string; offer_code: string; image_asset_id: string }; print_copy?: string;
+  // an ad
+  platform?: string; platform_name?: string; headline?: string; primary_text?: string; link_description?: string; cta?: string; images?: AdImage[]; image_count?: number; thumb?: string | null };
 export type MailPreview = { tracking_url: string; params: Record<string, string>; qr_code_url?: string; error?: string; front_html?: string; back_html?: string; html?: string;
   lengths?: Record<string, number>; limit?: number; unknown_fields?: string[]; starter?: { front_html: string; back_html: string; html: string }; pdf?: string };
 export type Header = { id: string; name: string; kind: 'cobranded' | 'twin'; logo_asset_id: string; show_twin_logo: boolean; link: string; is_default: boolean; emails?: number };
@@ -66,10 +69,12 @@ export type Destination = { id: string; kind: string; kind_name: string; name: s
   api_key: { set: boolean; last4: string } | null; endpoint: string; settings: Record<string, any>; fields: DestField[]; updated_at: string };
 export type Delivery = { id: string; at: string; by: string; asset_type: string; asset_id: string; asset_name: string; asset_version: number; destination_id: string;
   destination_name: string; kind: string; brand_id: string; brand_name: string; status: 'sent' | 'dry_run' | 'failed'; detail: string; note: string; link?: string;
-  link_expires_at?: string; remote: Record<string, string>; requests: { method: string; url: string; body: any }[] };
+  link_expires_at?: string; remote: Record<string, string>; requests: { method: string; url: string; body: any }[]; tags_sent?: string[]; tags_dropped?: string[]; sent_with?: string };
+export type SendPreview = { tags: string[]; filing: Record<string, string>; tagging: string[]; blocks?: { named: number; all: number } };
 export type Me = { user: string; site: string; statuses: string[]; taxonomy: Record<string, string[]>; filing: { field: keyof Filing; list: string; label: string }[];
-  asset_types: { type: string; name: string }[]; brands: Brand[] };
-export type TagRow = { tag: string; total: number; images: number; content_blocks: number; emails: number; direct_mail: number; brands: number };
+  asset_types: { type: string; name: string }[]; brands: Brand[];
+  ad: { platforms: { id: string; name: string; limits: { headline: number; primary_text: number; description: number } }[]; ctas: string[]; placements: { id: string; name: string }[] } };
+export type TagRow = { tag: string; total: number; images: number; content_blocks: number; emails: number; direct_mail: number; ads: number; brands: number };
 
 /** Uploads an image: the asset manager says where to put the file, the browser puts it there, then it's checked. */
 export async function uploadImage(file: File, tags = ''): Promise<Image> {
@@ -106,4 +111,4 @@ export function ago(iso?: string | null) {
 export const stamp = (t?: string | null) => (t ? new Date(t).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : '–');
 // a status as one of the pill colors
 export const pill = (s: string) => ({ approved: 'live', sent: 'live', in_review: 'paused', dry_run: 'paused', draft: 'draft', archived: 'draft', failed: 'failed' } as Record<string, string>)[s] || '';
-export const channelName = (c: string) => (c === 'direct_mail' ? 'Direct mail' : c === 'email' ? 'Email' : c === 'content_block' ? 'Content block' : c === 'image' ? 'Image' : c);
+export const channelName = (c: string) => (c === 'direct_mail' ? 'Direct mail' : c === 'email' ? 'Email' : c === 'ad' ? 'Ad' : c === 'content_block' ? 'Content block' : c === 'image' ? 'Image' : c);

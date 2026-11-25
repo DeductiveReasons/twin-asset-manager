@@ -1,8 +1,8 @@
-// One message: an email or a direct mail piece. Content (built from the library's blocks, the brand kit's header and
+// One message: an email, a direct mail piece or an ad. Content (built from the library's blocks, the brand kit's header and
 // footer and the images; or a print-ready design), its filing, tags and tracking, sending it on, and its versions.
 // Nothing is saved until Save; a change to what it says makes a new version.
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { api, Block, channelName, downloadFile, Filing, Image, Kit, LibraryBlock, MailPreview, Message, stamp, Utm } from '../api';
+import { AdImage, api, Block, channelName, downloadFile, Filing, Image, Kit, LibraryBlock, MailPreview, Message, stamp, Utm } from '../api';
 import { useMe, useToast } from '../main';
 import { isChanged, useLeaveGuard } from '../guard';
 import { AssetPicker, FilingFields, Id, SentChips, Status } from '../components/Bits';
@@ -21,6 +21,7 @@ type Draft = Filing & {
   subject: string; preheader: string; blocks: Block[]; footer: string; html_override: string; header_id: string; footer_id: string; link_tracking: Utm & { enabled: boolean };
   mail_type: 'postcard' | 'letter'; size: string; front_html: string; back_html: string; html: string; template_id: string; back_template_id: string; landing_url: string; utm: Utm;
   creative: { headline: string; offer_code: string; image_asset_id: string }; print_copy: string;
+  platform: string; headline: string; primary_text: string; link_description: string; cta: string; images: AdImage[];
 };
 const toDraft = (m: Message): Draft => ({
   name: m.name, description: m.description || '', status: m.status, tags: (m.tags || []).join(', '),
@@ -30,6 +31,7 @@ const toDraft = (m: Message): Draft => ({
   mail_type: m.mail_type || 'postcard', size: m.size || '6x9', front_html: m.front_html || '', back_html: m.back_html || '', html: m.html || '',
   template_id: m.template_id || '', back_template_id: m.back_template_id || '', landing_url: m.landing_url || '', utm: { ...NO_UTM, ...(m.utm || {}) },
   creative: { headline: '', offer_code: '', image_asset_id: '', ...(m.creative || {}) }, print_copy: m.print_copy || '',
+  platform: m.platform || 'meta', headline: m.headline || '', primary_text: m.primary_text || '', link_description: m.link_description || '', cta: m.cta || '', images: m.images || [],
 });
 
 export default function MessageView({ id, tab: initial }: { id: string; tab?: string }) {
@@ -49,12 +51,15 @@ export default function MessageView({ id, tab: initial }: { id: string; tab?: st
   useEffect(() => { load(); }, [id]);
   const dirty = !!d && isChanged(d, JSON.parse(saved || 'null'));
   const mail = m?.channel === 'direct_mail';
+  const ad = m?.channel === 'ad';
 
   const save = async (): Promise<boolean> => {
     if (!d || !m) return false;
     setSaving(true);
     const meta = { name: d.name, description: d.description, status: d.status, tags: d.tags, stage: d.stage, objective: d.objective, lifecycle: d.lifecycle, program: d.program, journey: d.journey };
-    const body = mail
+    const body = ad
+      ? { ...meta, platform: d.platform, headline: d.headline, primary_text: d.primary_text, link_description: d.link_description, cta: d.cta, images: d.images, landing_url: d.landing_url, utm: d.utm }
+      : mail
       ? { ...meta, mail_type: d.mail_type, size: d.size, front_html: d.front_html, back_html: d.back_html, html: d.html, template_id: d.template_id, back_template_id: d.back_template_id,
           landing_url: d.landing_url, utm: d.utm, creative: d.creative, print_copy: d.print_copy }
       : { ...meta, subject: d.subject, preheader: d.preheader, blocks: d.blocks, footer: d.footer, html_override: d.html_override, header_id: d.header_id, footer_id: d.footer_id,
@@ -85,11 +90,11 @@ export default function MessageView({ id, tab: initial }: { id: string; tab?: st
         <button className="btn primary" disabled={saving || !dirty} onClick={save}>{saving ? 'Saving…' : dirty ? 'Save' : 'Saved'}</button>
       </div>
       <div className="row wrap small" style={{ gap: 8 }}>
-        <span className="tag accent">{mail ? (d.mail_type === 'letter' ? 'Letter' : `Postcard ${d.size}`) : channelName(m.channel)}</span><Id id={m.id} /><span className="muted">v{m.version}</span><Status s={m.status} />
+        <span className="tag accent">{mail ? (d.mail_type === 'letter' ? 'Letter' : `Postcard ${d.size}`) : ad ? `Ad · ${(me.ad.platforms.find((p) => p.id === d.platform)?.name || '').split(' (')[0]}` : channelName(m.channel)}</span><Id id={m.id} /><span className="muted">v{m.version}</span><Status s={m.status} />
         <span className="muted">Changed {stamp(m.updated_at)} by {m.updated_by}</span><span className="grow" /><SentChips sent={m.sent_to} />
       </div>
       <div className="tabs" style={{ marginBottom: 0 }}>{TABS.map(([k, l]) => <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{l}{k === 'send' && m.sent_to.some((s) => !s.current) ? ' ●' : ''}</button>)}</div>
-      {tab === 'content' && (mail ? <MailContent id={id} d={d} set={set} brand={brand} setBrand={setBrand} /> : <EmailContent id={id} d={d} set={set} brand={brand} setBrand={setBrand} />)}
+      {tab === 'content' && (ad ? <AdContent id={id} d={d} set={set} brand={brand} setBrand={setBrand} /> : mail ? <MailContent id={id} d={d} set={set} brand={brand} setBrand={setBrand} /> : <EmailContent id={id} d={d} set={set} brand={brand} setBrand={setBrand} />)}
       {tab === 'filing' && <FilingTab m={m} d={d} set={set} brand={brand} />}
       {tab === 'send' && <div className="panel pad"><SendPanel assetType={m.channel} assetId={m.id} sent={m.sent_to} checks={m.checks} dirty={dirty} onSent={load} /></div>}
       {tab === 'history' && <History id={id} current={m.version} dirty={dirty} onRestored={take} />}
@@ -232,16 +237,92 @@ function EmailContent({ id, d, set, brand, setBrand }: { id: string; d: Draft; s
   );
 }
 
+// --- an ad ---------------------------------------------------------------------------------------------------------------
+function useAdPreview(id: string, d: Draft, brand: string, on = true) {
+  const [p, setP] = useState<{ html: string; tracking_url: string; params: Record<string, string> } | null>(null);
+  const body = { channel: 'ad', id, brand_id: brand, journey: d.journey, platform: d.platform, headline: d.headline, primary_text: d.primary_text, link_description: d.link_description, cta: d.cta,
+    landing_url: d.landing_url, utm: d.utm, images: d.images };
+  const key = JSON.stringify(body);
+  useEffect(() => {
+    if (!on) return;
+    const t = setTimeout(() => api<any>('POST', '/api/preview', body).then(setP).catch(() => {}), 300);
+    return () => clearTimeout(t);
+  }, [key, on]);
+  return p;
+}
+
+function AdContent({ id, d, set, brand, setBrand }: { id: string; d: Draft; set: (p: Partial<Draft>) => void; brand: string; setBrand: (b: string) => void }) {
+  const { me } = useMe();
+  const p = useAdPreview(id, d, brand);
+  const [picking, setPicking] = useState(false);
+  const [imgs, setImgs] = useState<Record<string, Image>>({});
+  useEffect(() => { api<{ images: Image[] }>('GET', '/api/images').then((r) => setImgs(Object.fromEntries(r.images.map((a) => [a.id, a])))).catch(() => {}); }, []);
+  const lim = me.ad.platforms.find((x) => x.id === d.platform)?.limits || { headline: 0, primary_text: 0, description: 0 };
+  const count = (v: string, n: number) => <span className={`count ${n && v.length > n ? 'over' : ''}`} style={{ marginLeft: 'auto', fontWeight: 400 }}>{v.length}{n ? ` / about ${n}` : ''}</span>;
+  const fit = (a: Image) => {  // the placement its shape is closest to
+    const r = a.width / a.height; const shapes: [string, number][] = [['square', 1], ['landscape', 1.91], ['portrait', 0.8], ['story', 0.5625]];
+    return shapes.sort((x, y) => Math.abs(x[1] - r) - Math.abs(y[1] - r))[0][0];
+  };
+  const setImage = (i: number, patch: Partial<AdImage>) => set({ images: d.images.map((x, j) => (j === i ? { ...x, ...patch } : x)) });
+  return (
+    <div className="editor">
+      <div className="stack">
+        <div className="grid2">
+          <label className="field"><span>Platform</span><select value={d.platform} onChange={(e) => set({ platform: e.target.value })}>{me.ad.platforms.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select>
+            <div className="hint">Sets the UTM source and medium, and how long the words can be before they're cut off.</div></label>
+          <label className="field"><span>Call to action</span><select value={d.cta} onChange={(e) => set({ cta: e.target.value })}><option value="">None</option>{me.ad.ctas.map((c) => <option key={c} value={c}>{c}</option>)}</select></label>
+        </div>
+        <div className="field"><span className="label">Images</span>
+          {d.images.length === 0 && <div className="small muted">None yet. An ad needs at least one; add one for each shape it runs in.</div>}
+          {d.images.map((x, i) => {
+            const a = imgs[x.asset_id];
+            return (
+              <div className="block" key={x.asset_id} style={{ marginBottom: 8 }}>
+                <div className="row">
+                  {a ? <img src={a.url} alt="" className="mini-thumb" style={{ width: 64, height: 64 }} /> : <span className="small muted">…</span>}
+                  <div className="grow"><b>{a?.name || x.asset_id}</b><div className="small muted">{a ? `${a.width}×${a.height}` : ''} · <code>{x.asset_id}</code></div></div>
+                  <select value={x.placement} onChange={(e) => setImage(i, { placement: e.target.value })} style={{ width: 170 }} title="Where this image runs">{me.ad.placements.map((pl) => <option key={pl.id} value={pl.id}>{pl.name}</option>)}</select>
+                  <button className="btn ghost icon-btn sm danger" onClick={() => set({ images: d.images.filter((_, j) => j !== i) })} title="Take it out of the ad">✕</button>
+                </div>
+              </div>);
+          })}
+          <div><button className="btn sm primary" onClick={() => setPicking(true)}>+ Add an image</button></div>
+          <div className="hint">From Assets › Images (or upload one here). Each gets the placement its shape fits: square 1:1, landscape 1.91:1, portrait 4:5, story 9:16. Change it if it's meant for another.</div>
+        </div>
+        <label className="field"><span className="row label"><span>Primary text</span>{count(d.primary_text, lim.primary_text)}</span>
+          <textarea rows={3} value={d.primary_text} onChange={(e) => set({ primary_text: e.target.value })} placeholder="The words above the image" /></label>
+        <label className="field"><span className="row label"><span>Headline</span>{count(d.headline, lim.headline)}</span>
+          <input value={d.headline} onChange={(e) => set({ headline: e.target.value })} placeholder="You may be eligible for Twin" /></label>
+        <label className="field"><span className="row label"><span>Description</span>{count(d.link_description, lim.description)}</span>
+          <input value={d.link_description} onChange={(e) => set({ link_description: e.target.value })} placeholder="A short line under the headline (optional)" /></label>
+        <div className="hint">A brand's content goes in with <code>{'{{account:key}}'}</code>, in the words and in the landing page. The landing page and its UTM tags are under Filing, tags and tracking.</div>
+      </div>
+      <div className="preview">
+        <div className="row small muted" style={{ padding: '8px 12px', background: '#fff', borderBottom: '1px solid var(--line)' }}>
+          <b style={{ color: 'var(--ink)' }}>How it reads</b><span className="small muted">a likeness, not the platform's exact layout</span><span className="grow" /><BrandSelect brand={brand} setBrand={setBrand} />
+        </div>
+        <iframe srcDoc={p?.html || ''} sandbox="allow-same-origin" title="Ad preview" />
+      </div>
+      {picking && <AssetPicker onClose={() => setPicking(false)} onPick={(a) => {
+        setImgs((m) => ({ ...m, [a.id]: a }));
+        if (!d.images.some((x) => x.asset_id === a.id)) set({ images: [...d.images, { asset_id: a.id, placement: fit(a) }] });
+        setPicking(false);
+      }} />}
+    </div>
+  );
+}
+
 // --- a mail piece ------------------------------------------------------------------------------------------------------
-function useMailPreview(id: string, d: Draft, brand: string) {
+function useMailPreview(id: string, d: Draft, brand: string, on = true) {
   const [p, setP] = useState<MailPreview | null>(null);
   const body = { channel: 'direct_mail', id, brand_id: brand, journey: d.journey, mail_type: d.mail_type, size: d.size, front_html: d.front_html, back_html: d.back_html, html: d.html,
     template_id: d.template_id, back_template_id: d.back_template_id, landing_url: d.landing_url, utm: d.utm, creative: d.creative };
   const key = JSON.stringify(body);
   useEffect(() => {
+    if (!on) return;
     const t = setTimeout(() => api<MailPreview>('POST', '/api/preview', body).then(setP).catch((e) => setP({ tracking_url: '', params: {}, error: e.message })), 300);
     return () => clearTimeout(t);
-  }, [key]);
+  }, [key, on]);
   return { p, ask: (extra: object) => api<MailPreview>('POST', '/api/preview', { ...body, ...extra }) };
 }
 
@@ -335,13 +416,21 @@ function MailContent({ id, d, set, brand, setBrand }: { id: string; d: Draft; se
 
 // --- filing, tags and tracking -----------------------------------------------------------------------------------------
 function FilingTab({ m, d, set, brand }: { m: Message; d: Draft; set: (p: Partial<Draft>) => void; brand: string }) {
-  const mail = m.channel === 'direct_mail';
+  const ad = m.channel === 'ad';
+  const mail = m.channel === 'direct_mail' || ad;  // tagged the same way: a landing page with UTM tags
   const u: Utm = mail ? d.utm : d.link_tracking;
   const setU = (p: Partial<Utm>) => (mail ? set({ utm: { ...d.utm, ...p } }) : set({ link_tracking: { ...d.link_tracking, ...p } }));
-  const { p } = useMailPreview(m.id, d, brand);
+  const { me } = useMe();
+  const mailP = useMailPreview(m.id, d, brand, m.channel === 'direct_mail').p;
+  const adP = useAdPreview(m.id, d, brand, ad);
+  const p = ad ? adP : mailP;
+  const plat = ad ? d.platform : '';
+  const src = ad ? ({ meta: 'meta', google: 'google', linkedin: 'linkedin', display: 'display' } as Record<string, string>)[plat] || 'paid' : mail ? 'direct_mail' : 'email';
+  const med = ad ? ({ meta: 'paid_social', google: 'cpc', linkedin: 'paid_social', display: 'display' } as Record<string, string>)[plat] || 'paid' : mail ? 'print' : 'email';
+  void me;
   const slug = d.journey.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
   const on = mail || d.link_tracking.enabled;
-  const params: Record<string, string> = on ? Object.fromEntries(Object.entries({ utm_source: u.source || (mail ? 'direct_mail' : 'email'), utm_medium: u.medium || (mail ? 'print' : 'email'),
+  const params: Record<string, string> = on ? Object.fromEntries(Object.entries({ utm_source: u.source || src, utm_medium: u.medium || med,
     utm_campaign: u.campaign || slug || m.id, utm_content: u.content || m.id, utm_term: u.term }).filter(([, v]) => v)) : {};
   return (
     <div className="grid2" style={{ alignItems: 'start' }}>
@@ -358,22 +447,22 @@ function FilingTab({ m, d, set, brand }: { m: Message; d: Draft; set: (p: Partia
         <h3>{mail ? 'Landing page and UTM tags' : 'UTM tracking'}</h3>
         {mail ? (
           <label className="field"><span>Landing page</span><input value={d.landing_url} onChange={(e) => set({ landing_url: e.target.value })} placeholder="https://www.twinhealth.com/start" />
-            <div className="hint">Where the QR code goes, with the tags below added. A full https:// address.</div></label>
+            <div className="hint">Where the {ad ? 'ad' : 'QR code'} goes, with the tags below added. A full https:// address.</div></label>
         ) : (
           <label className="row small" style={{ gap: 6 }}><input type="checkbox" style={{ width: 'auto' }} checked={d.link_tracking.enabled} onChange={(e) => set({ link_tracking: { ...d.link_tracking, enabled: e.target.checked } })} />
             Add UTM tags to every link in the email</label>)}
         {on && (<>
           <div className="grid3">
-            <label className="field sub"><span>Source</span><input value={u.source} onChange={(e) => setU({ source: e.target.value })} placeholder={mail ? 'direct_mail' : 'email'} /></label>
-            <label className="field sub"><span>Medium</span><input value={u.medium} onChange={(e) => setU({ medium: e.target.value })} placeholder={mail ? 'print' : 'email'} /></label>
+            <label className="field sub"><span>Source</span><input value={u.source} onChange={(e) => setU({ source: e.target.value })} placeholder={src} /></label>
+            <label className="field sub"><span>Medium</span><input value={u.medium} onChange={(e) => setU({ medium: e.target.value })} placeholder={med} /></label>
             <label className="field sub"><span>Campaign</span><input value={u.campaign} onChange={(e) => setU({ campaign: e.target.value })} placeholder={slug || m.id} /></label>
             <label className="field sub"><span>Content</span><input value={u.content} onChange={(e) => setU({ content: e.target.value })} placeholder={m.id} /></label>
             <label className="field sub"><span>Term</span><input value={u.term} onChange={(e) => setU({ term: e.target.value })} placeholder="optional" /></label>
           </div>
-          <div className="hint">Empty fields use the default shown: the campaign is the journey, the content is the message id. {mail ? 'Tags only: nothing about who gets the piece.'
+          <div className="hint">Empty fields use the default shown: the campaign is the journey, the content is the message id. {mail ? 'Tags only: nothing about who gets it.'
             : 'Not added to mailto:, tel:, #anchors, links with Liquid in them (the unsubscribe link) or images; a utm_ tag already on a link is kept.'}</div>
           <table className="list"><tbody>{Object.entries(params).map(([k, v]) => <tr key={k}><td className="small muted">{k}</td><td><code className="wrap-code">{v}</code></td></tr>)}</tbody></table>
-          {mail && p?.tracking_url && <div><div className="small bold">What the QR code opens</div><code className="wrap-code">{p.tracking_url}</code></div>}
+          {mail && p?.tracking_url && <div><div className="small bold">What the {ad ? 'ad' : 'QR code'} opens</div><code className="wrap-code">{p.tracking_url}</code></div>}
         </>)}
       </div>
     </div>

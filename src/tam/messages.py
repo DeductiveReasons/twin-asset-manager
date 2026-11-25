@@ -12,6 +12,11 @@ design), a landing page its QR code opens (tagged the same way), and the words o
 {{first_name}} and {{last_name}} are left for the print partner to fill in per person; everything else (the brand's
 name, logo and color, the QR code, the landing page) is filled in here.
 
+An ad: the creative for a paid placement. One or more images, each for a placement (square, landscape, portrait,
+story), the words that go with them (primary text, headline, description, call to action), the platform it's for and
+the landing page it opens, tagged like a mail piece's. Nothing here buys or runs an ad: the creative is made and
+filed here, then sent to wherever ads are built (delivery.py).
+
 Versions. Changing what a message says or shows makes a new version (v2, v3...), and the version before is kept
 (MSGVER#<id>) and can be put back. Changing its name, status, filing or tags doesn't. Each destination remembers the
 version it was last sent, so one that has an older version shows as out of date."""
@@ -24,10 +29,18 @@ from . import mail, mailpdf, postcards, render, tags, tracking
 from .common import Problem, iso, new_id
 from .images import asset_url, clean_tags
 
-CHANNELS = ("email", "direct_mail")
+CHANNELS = ("email", "direct_mail", "ad")
 STATUSES = ("draft", "in_review", "approved", "archived")
 EMAIL_CONTENT = ("subject", "preheader", "blocks", "footer", "html_override", "header_id", "footer_id", "link_tracking")
 MAIL_CONTENT = ("mail_type", "size", "front_html", "back_html", "html", "template_id", "back_template_id", "landing_url", "utm", "creative", "print_copy")
+AD_CONTENT = ("platform", "headline", "primary_text", "link_description", "cta", "landing_url", "utm", "images")
+# platform -> (its name, utm_source, utm_medium, and the most characters it shows of the headline, primary text and description)
+AD_PLATFORMS = {"meta": ("Meta (Facebook and Instagram)", "meta", "paid_social", 40, 125, 30), "google": ("Google Ads", "google", "cpc", 30, 90, 90),
+                "linkedin": ("LinkedIn", "linkedin", "paid_social", 70, 150, 100), "display": ("Display and programmatic", "display", "display", 30, 90, 90),
+                "other": ("Other", "paid", "paid", 0, 0, 0)}
+AD_CTAS = ("", "Learn more", "Sign up", "Get started", "Check eligibility", "Apply now", "Book now", "Contact us", "Download")
+# a placement -> its shape, width over height
+AD_PLACEMENTS = {"square": ("Square 1:1", 1.0), "landscape": ("Landscape 1.91:1", 1.91), "portrait": ("Portrait 4:5", 0.8), "story": ("Story 9:16", 0.5625), "other": ("Other", 0)}
 UTM_KEYS = tracking.UTM_KEYS
 MAX_HTML = 200_000
 STARTER_BLOCKS = [
@@ -41,8 +54,12 @@ def is_mail(m):
     return (m or {}).get("channel") == "direct_mail"
 
 
+def is_ad(m):
+    return (m or {}).get("channel") == "ad"
+
+
 def content_keys(m):
-    return MAIL_CONTENT if is_mail(m) else EMAIL_CONTENT
+    return MAIL_CONTENT if is_mail(m) else AD_CONTENT if is_ad(m) else EMAIL_CONTENT
 
 
 def slug(s):
@@ -56,6 +73,9 @@ def utm_params(m):
     for an email with link tracking off. Only tags: never anything about a person."""
     if is_mail(m):
         u, source, medium = m.get("utm") or {}, "direct_mail", "print"
+    elif is_ad(m):
+        p = AD_PLATFORMS.get(m.get("platform")) or AD_PLATFORMS["other"]
+        u, source, medium = m.get("utm") or {}, p[1], p[2]
     else:
         u = m.get("link_tracking") or {}
         if not u.get("enabled"):
@@ -136,6 +156,52 @@ def _mail_fields(ctx, body, partial):
     return out
 
 
+def placement_for(w, h):
+    """The placement an image's shape fits best."""
+    if not w or not h:
+        return "other"
+    return min((k for k in AD_PLACEMENTS if k != "other"), key=lambda k: abs(AD_PLACEMENTS[k][1] - w / h))
+
+
+def _ad_fields(ctx, body, partial):
+    out = {}
+    if not partial or "platform" in body:
+        out["platform"] = body.get("platform") or "meta"
+        if out["platform"] not in AD_PLATFORMS:
+            raise Problem(400, f"The platform is one of {', '.join(AD_PLATFORMS)}.")
+    for k, n in (("headline", 200), ("primary_text", 2000), ("link_description", 300)):
+        if not partial or k in body:
+            out[k] = str(body.get(k) or "").strip()[:n]
+    if not partial or "cta" in body:
+        out["cta"] = str(body.get("cta") or "").strip()
+        if out["cta"] not in AD_CTAS:
+            raise Problem(400, f"The call to action is one of: {', '.join(c for c in AD_CTAS if c)}.")
+    if not partial or "landing_url" in body:
+        out["landing_url"] = str(body.get("landing_url") or "").strip()[:500]
+        if out["landing_url"] and not mail.valid_landing_url(out["landing_url"]) and "{{" not in out["landing_url"]:
+            raise Problem(400, "The landing page is a full https:// address.")
+    if not partial or "utm" in body:
+        out["utm"] = _utm(body.get("utm"))
+    if not partial or "images" in body:
+        imgs, seen = [], set()
+        for i in (body.get("images") or [])[:12]:
+            aid = str((i or {}).get("asset_id") or "").strip()
+            a = ctx.repo.get("ASSET", aid) if aid else None
+            if not (a and a.get("status") == "ready"):
+                raise Problem(400, "Each of an ad's images is one of the images (its id, ast_...).")
+            if aid in seen:
+                continue
+            seen.add(aid)
+            p = (i or {}).get("placement")
+            imgs.append({"asset_id": aid, "placement": p if p in AD_PLACEMENTS else placement_for(a.get("width"), a.get("height"))})
+        out["images"] = imgs
+    return out
+
+
+def _fields(ctx, m, body, partial):
+    return _mail_fields(ctx, body, partial) if is_mail(m) else _ad_fields(ctx, body, partial) if is_ad(m) else _email_fields(ctx, body, partial)
+
+
 def _meta_fields(ctx, body, partial):
     out = {}
     if not partial or "name" in body:
@@ -169,11 +235,13 @@ def create(ctx, body):
     body = body if isinstance(body, dict) else {}
     channel = body.get("channel") or "email"
     if channel not in CHANNELS:
-        raise Problem(400, "A message is an email or direct_mail.")
+        raise Problem(400, "A message is an email, direct_mail or an ad.")
     if channel == "email":
         if "blocks" not in body and not body.get("html_override"):
             body = {**body, "blocks": [dict(b) for b in STARTER_BLOCKS]}
         content = _email_fields(ctx, body, False)
+    elif channel == "ad":
+        content = _ad_fields(ctx, body, False)
     else:
         if body.get("starter", True) and not any(body.get(k) for k in mail.DESIGN_FIELDS + ("template_id",)):
             body = {**body, **postcards.design(body.get("mail_type") or "postcard", body.get("size") or "6x9")}
@@ -183,7 +251,7 @@ def create(ctx, body):
     t = iso(ctx.clock())
     m = {"pk": "MSG", "sk": mid, "id": mid, "channel": channel, "status": "draft", **meta, **content, "version": 1,
          "created_at": t, "created_by": ctx.user, "updated_at": t, "updated_by": ctx.user}
-    m["name"] = m.get("name") or content.get("subject") or ("New email" if channel == "email" else "New mail piece")
+    m["name"] = m.get("name") or content.get("subject") or content.get("headline") or {"email": "New email", "ad": "New ad"}.get(channel, "New mail piece")
     ctx.repo.put(m)
     _snapshot(ctx, m, "Created")
     if channel == "email":
@@ -203,12 +271,12 @@ def bump(ctx, m, fields, note):
 def update(ctx, mid, body):
     m = _load(ctx, mid)
     body = body if isinstance(body, dict) else {}
-    content = _mail_fields(ctx, body, True) if is_mail(m) else _email_fields(ctx, body, True)
+    content = _fields(ctx, m, body, True)
     meta = _meta_fields(ctx, body, True)
     changed = {k: v for k, v in content.items() if _plain(v) != _plain(m.get(k))}
     if changed:
         bump(ctx, m, {**meta, **changed}, str(body.get("note") or "").strip()[:200] or "Edited")
-        if not is_mail(m):
+        if m["channel"] == "email":
             blockslib.link_lines(ctx, {**m, **changed})
             blockslib.prune(ctx)
     elif meta:
@@ -226,7 +294,7 @@ def _plain(v):
 def copy(ctx, mid):
     m = _load(ctx, mid)
     body = {k: m.get(k) for k in content_keys(m) + ("description", "tags") + tuple(tags.FILING)}
-    if not is_mail(m):
+    if m["channel"] == "email":
         body["blocks"] = blockslib.with_ids(m.get("blocks"), fresh=True)
     return create(ctx, {**body, "channel": m["channel"], "name": f"{m.get('name')} (copy)", "starter": False})
 
@@ -236,7 +304,7 @@ def delete(ctx, mid):
     for v in ctx.repo.query(f"MSGVER#{mid}"):
         ctx.repo.delete(v["pk"], v["sk"])
     ctx.repo.delete("MSG", mid)
-    if not is_mail(m):
+    if m["channel"] == "email":
         blockslib.prune(ctx)
     return {"deleted": mid}
 
@@ -260,6 +328,10 @@ def summary(ctx, m, sent=None):
     out["tags"] = out["tags"] or []
     if is_mail(m):
         out.update(mail_type=m.get("mail_type"), size=m.get("size") if m.get("mail_type") != "letter" else "", landing_url=m.get("landing_url"))
+    elif is_ad(m):
+        first = (m.get("images") or [{}])[0].get("asset_id")
+        out.update(platform=m.get("platform"), platform_name=AD_PLATFORMS.get(m.get("platform"), AD_PLATFORMS["other"])[0], headline=m.get("headline"),
+                   image_count=len(m.get("images") or []), thumb=asset_url(ctx)(first), landing_url=m.get("landing_url"))
     else:
         out.update(subject=m.get("subject"), preheader=m.get("preheader"), blocks=len(m.get("blocks") or []), custom_html=bool(m.get("html_override")))
     from .delivery import sent_to
@@ -283,7 +355,7 @@ def list_messages(ctx, q=None):
         items = [m for m in items if q["tag"].lower() in (m.get("tags") or [])]
     if q.get("search"):
         s = q["search"].lower()
-        items = [m for m in items if s in " ".join(str(m.get(k) or "") for k in ("sk", "name", "subject", "preheader", "description", "journey") ).lower()
+        items = [m for m in items if s in " ".join(str(m.get(k) or "") for k in ("sk", "name", "subject", "preheader", "description", "journey", "headline", "primary_text")).lower()
                  or any(s in t for t in m.get("tags") or [])]
     return sorted((summary(ctx, m) for m in items), key=lambda m: m["updated_at"], reverse=True)
 
@@ -291,10 +363,9 @@ def list_messages(ctx, q=None):
 def get(ctx, mid, brand_id=""):
     m = _load(ctx, mid)
     out = {**summary(ctx, m), **{k: m.get(k) for k in content_keys(m)}}
-    if not is_mail(m):
+    if m["channel"] == "email":
         out["blocks"] = blockslib.resolve(m.get("blocks"), blockslib.library_map(ctx))
     out["checks"] = checks(ctx, m)
-    out["utm"] = out.get("utm") if is_mail(m) else None
     out["tracking"] = utm_params(m)
     return out
 
@@ -303,7 +374,18 @@ def checks(ctx, m):
     """What would make this message a poor thing to send on: [{level: "stop" | "warn", text}]. A stop keeps it from
     being sent to a destination."""
     out = []
-    if is_mail(m):
+    if is_ad(m):
+        name, _, _, n_head, n_text, n_desc = AD_PLATFORMS.get(m.get("platform")) or AD_PLATFORMS["other"]
+        if not m.get("images"):
+            out.append({"level": "stop", "text": "No image: an ad needs at least one."})
+        if not m.get("headline"):
+            out.append({"level": "warn", "text": "No headline."})
+        if not m.get("landing_url"):
+            out.append({"level": "warn", "text": "No landing page: the ad has nowhere to go."})
+        for k, n, what in (("headline", n_head, "headline"), ("primary_text", n_text, "primary text"), ("link_description", n_desc, "description")):
+            if n and len(m.get(k) or "") > n:
+                out.append({"level": "warn", "text": f"The {what} is {len(m[k])} characters; {name} shows about {n} before cutting it off."})
+    elif is_mail(m):
         design = mail.design_of(m)
         for side in mail.sides(design):
             if not design[side] and not (m.get("template_id") if side != "back_html" else m.get("back_template_id") or m.get("template_id")):
@@ -389,6 +471,51 @@ def mail_design(ctx, m, brand=None, preview=False):
     return out
 
 
+def ad_creative(ctx, m, brand=None, preview=False):
+    """An ad as it goes out for a brand: its words and landing page with the brand's content filled in
+    ({{account:key}}), the tagged landing page, and each image with its public address, size and placement."""
+    fill = render.account_text(brand, preview)
+    words = {k: render.ACCOUNT_REF.sub(fill, str(m.get(f) or "")) for k, f in (("headline", "headline"), ("primary_text", "primary_text"), ("description", "link_description"),
+                                                                                   ("landing_url", "landing_url"))}
+    landing = words["landing_url"]
+    url = tracking.add_params(landing, utm_params(m)) if mail.valid_landing_url(landing) else ""
+    urls, imgs = asset_url(ctx), []
+    for i in m.get("images") or []:
+        a = ctx.repo.get("ASSET", i.get("asset_id")) or {}
+        if urls(i.get("asset_id")):
+            imgs.append({"asset_id": i["asset_id"], "name": a.get("name"), "url": urls(i["asset_id"]), "placement": i.get("placement") or "other",
+                         "placement_name": AD_PLACEMENTS.get(i.get("placement"), AD_PLACEMENTS["other"])[0], "width": a.get("width"), "height": a.get("height"),
+                         "content_type": a.get("content_type"), "alt": a.get("alt") or ""})
+    platform = m.get("platform") if m.get("platform") in AD_PLATFORMS else "other"
+    return {**words, "platform": platform, "platform_name": AD_PLATFORMS[platform][0], "cta": m.get("cta") or "", "tracking_url": url, "utm": utm_params(m), "images": imgs}
+
+
+def ad_html(ctx, m, brand=None):
+    """The page's picture of an ad: each image as a feed card, with the words around it. A likeness, not any one
+    platform's exact layout."""
+    import html as h
+    c = ad_creative(ctx, m, brand, preview=True)
+    who = h.escape((brand or {}).get("name") or "Twin Health")
+    logo = _logo_url(ctx, brand)
+    site = h.escape(mail.landing_page(c["landing_url"]).split("/", 1)[0] or "your landing page")
+    text = h.escape(c["primary_text"]).replace("\n", "<br>")
+    cards = "".join(
+        f'<div class="card"><div class="top">{f"""<img src="{h.escape(logo)}" alt="">""" if logo else ""}<div><b>{who}</b><span>Sponsored</span></div></div>'
+        + (f'<p>{text}</p>' if text else "")
+        + f'<img class="pic" src="{h.escape(i["url"])}" alt="{h.escape(i["alt"])}">'
+        f'<div class="bar"><div><small>{site}</small><b>{h.escape(c["headline"]) or "Your headline"}</b><span>{h.escape(c["description"])}</span></div>'
+        + (f'<a>{h.escape(c["cta"])}</a>' if c["cta"] else "") + "</div></div>"
+        f'<div class="cap">{h.escape(i["placement_name"])} &middot; {i["width"]}&times;{i["height"]} &middot; {h.escape(i["name"] or "")}</div>' for i in c["images"])
+    return ('<!doctype html><html><head><meta charset="utf-8"><style>body{margin:0;padding:16px;background:#f3f4f6;font-family:Helvetica,Arial,sans-serif;color:#111827}'
+            '.card{max-width:420px;margin:0 auto;background:#fff;border:1px solid #e5e7eb;border-radius:10px;overflow:hidden}.top{display:flex;gap:10px;align-items:center;padding:10px 12px}'
+            '.top img{height:28px;max-width:90px}.top b{display:block;font-size:13px}.top span{font-size:11px;color:#6b7280}p{margin:0;padding:0 12px 10px;font-size:14px;line-height:1.4}'
+            '.pic{display:block;width:100%;height:auto}.bar{display:flex;gap:10px;align-items:center;padding:10px 12px;background:#f9fafb}.bar div{flex:1;min-width:0}'
+            '.bar small{display:block;font-size:11px;color:#6b7280;text-transform:uppercase}.bar b{display:block;font-size:15px}.bar span{font-size:12px;color:#6b7280}'
+            '.bar a{flex:none;font-size:13px;font-weight:bold;background:#e5e7eb;border-radius:6px;padding:8px 12px}.cap{max-width:420px;margin:6px auto 22px;font-size:11px;color:#6b7280;text-align:center}'
+            '.none{max-width:420px;margin:40px auto;text-align:center;color:#6b7280;font-size:13px}</style></head><body>'
+            + (cards or '<div class="none">Add an image to see the ad.</div>') + "</body></html>")
+
+
 def _pdf_image(ctx, asset_id):
     a = ctx.repo.get("ASSET", asset_id) if asset_id else None
     if not a or a.get("status") != "ready" or a.get("content_type") not in ("image/png", "image/jpeg"):
@@ -417,6 +544,11 @@ def preview(ctx, body):
     brand = kitlib.brand(ctx, body.get("brand_id"))
     saved = ctx.repo.get("MSG", str(body.get("id"))) if body.get("id") else None
     base = {"sk": (saved or {}).get("sk") or "msg_new", "version": (saved or {}).get("version") or 1, "journey": body.get("journey", (saved or {}).get("journey"))}
+    if (body.get("channel") or (saved or {}).get("channel")) == "ad":
+        imgs = [i for i in body.get("images") or [] if isinstance(i, dict) and ctx.repo.get("ASSET", str(i.get("asset_id") or ""))]
+        m = {**base, "channel": "ad", **{k: body.get(k) for k in AD_CONTENT}, "images": imgs}
+        c = ad_creative(ctx, m, brand, preview=True)
+        return {"html": ad_html(ctx, m, brand), "tracking_url": c["tracking_url"], "params": c["utm"]}
     if (body.get("channel") or (saved or {}).get("channel")) == "direct_mail":
         if body.get("starter"):
             mt = body.get("mail_type") if body.get("mail_type") in mail.MAIL_TYPES else "postcard"

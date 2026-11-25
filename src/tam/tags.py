@@ -62,7 +62,7 @@ def index(ctx):
     tags, filed = {}, {f: {} for f in FILING}
 
     def count(tag, kind):
-        t = tags.setdefault(tag, {"tag": tag, "total": 0, "images": 0, "content_blocks": 0, "emails": 0, "direct_mail": 0, "brands": 0})
+        t = tags.setdefault(tag, {"tag": tag, "total": 0, "images": 0, "content_blocks": 0, "emails": 0, "direct_mail": 0, "ads": 0, "brands": 0})
         t[kind] += 1
         t["total"] += 1
     for a in ctx.repo.query("ASSET"):
@@ -76,7 +76,7 @@ def index(ctx):
         for t in b.get("tags") or []:
             count(t, "brands")
     for m in ctx.repo.query("MSG"):
-        kind = "direct_mail" if m.get("channel") == "direct_mail" else "emails"
+        kind = {"direct_mail": "direct_mail", "ad": "ads"}.get(m.get("channel"), "emails")
         for t in m.get("tags") or []:
             count(t, kind)
         for f in FILING:

@@ -1,6 +1,6 @@
 # Twin Asset Manager
 
-Builds emails and direct mail from one library of images, content blocks, headers, footers and brands; files and tags
+Builds emails, direct mail and ads from one library of images, content blocks, headers, footers and brands; files and tags
 every piece; and sends the finished assets on to the tools and partners that deliver them. It is the asset manager of
 the Twin Marketing Engine as a product of its own: the same blocks, ids, tagging and print designs, without journeys,
 people or sending. Nothing here contacts a person. It makes the thing, and hands it to whatever does.
@@ -17,7 +17,7 @@ Python 3.12, standard library only (boto3 on AWS, which Lambda has). The page is
 
 | Page | What it's for |
 | --- | --- |
-| **Messages** | Every email and direct mail piece, found by filing, tag, status or words. Open one to edit it, file it, send it on, or put back an earlier version. |
+| **Messages** | Every email, direct mail piece and ad, found by filing, tag, status or words. Open one to edit it, file it, send it on, or put back an earlier version. |
 | **Assets** | Images, content blocks, headers, footers and brands: what messages are built from. |
 | **Destinations** | The tools and partners assets go to, and their API keys. |
 | **Deliveries** | The record: which asset and version went where, for which brand, by whom, with the request it made. |
@@ -27,7 +27,7 @@ Python 3.12, standard library only (boto3 on AWS, which Lambda has). The page is
 
 | Id | What |
 | --- | --- |
-| `msg_…` | A message: an email or a mail piece. `utm_content` by default. |
+| `msg_…` | A message: an email, a mail piece or an ad. `utm_content` by default. |
 | `blk_…` | One block's place in one email. |
 | `cb_…` | A content block in the library (a subject line and a preheader are content blocks too). |
 | `ast_…` | An image. Public at `<site>/assets/ast_…/name.png`. |
@@ -45,6 +45,10 @@ Python 3.12, standard library only (boto3 on AWS, which Lambda has). The page is
   with bleed, a safe area and the address side left blank), a landing page its QR code opens, and a print-ready proof
   PDF. `{{first_name}}` and `{{last_name}}` are left in for the print partner to fill in per person; everything else
   (the brand's name, logo and color, the QR code, the landing page) is filled in here.
+- **Ads** are the creative for a paid placement: one or more images, each for a placement (square 1:1, landscape
+  1.91:1, portrait 4:5, story 9:16; an image gets the one its shape fits), the primary text, headline, description
+  and call to action, the platform (Meta, Google Ads, LinkedIn, display, other) and the landing page. The platform
+  sets the UTM source and medium and warns when the words run past what it shows. Nothing here buys or runs an ad.
 - **Brands** are who a piece is rendered for: a partner's name, logo, color and content (`{{account:key}}`). Any
   asset is previewed and sent for one brand, or for none.
 - **Versions.** A change to what a message says is a new version; the one before is kept and can be put back. Its
@@ -55,7 +59,10 @@ Python 3.12, standard library only (boto3 on AWS, which Lambda has). The page is
 - **Filing** (messages): Customer stage › Objective › Lifecycle journey, plus the program and the journey the message
   belongs to. The lists are on the Tags page; a name typed on a message that isn't in a list yet is added.
 - **Tags**: free words on images, content blocks, brands and messages.
-- **UTM tags**: on an email's links when link tracking is on, and always on a mail piece's landing page. Source and
+- **Tagging at a destination**: every asset goes with its tags and its filing. Braze takes them as Braze tags; an API
+  endpoint and a package link get them in the package (`asset.tags`, `asset.filing`, `asset.tagging`). A content
+  block has no filing of its own: sent along with an email, it takes that email's.
+- **UTM tags**: on an email's links when link tracking is on, and always on a mail piece's or an ad's landing page. Source and
   medium by channel, the campaign from the journey, the content the message id, unless set. Only tags: nothing about a
   person, since who gets it isn't known here.
 
@@ -63,11 +70,20 @@ Python 3.12, standard library only (boto3 on AWS, which Lambda has). The page is
 
 | Kind | Takes | What sending does |
 | --- | --- | --- |
-| **Braze** | Emails, content blocks | An email becomes an email template (`/templates/email/create`, then `/update` for the same template); a content block becomes a Braze Content Block (`/content_blocks/create`, `/update`). |
+| **Braze** | Emails, content blocks | An email becomes an email template (`/templates/email/create`, then `/update` for the same template); a content block becomes a Braze Content Block (`/content_blocks/create`, `/update`). Both carry their tagging as Braze tags. |
+| **Meta Ads** | Ads, images | Each image goes into the ad account's image library (`/act_<id>/adimages`); its image hash is kept on the delivery. The ad itself is built in Ads Manager, from those images and the words on the delivery. |
 | **Lob** | Direct mail | Each side becomes a Lob HTML template (`/v1/templates`); sent again, a new published version of the same template. |
 | **API endpoint** | Everything | One JSON `POST` per asset with the whole package, for a print vendor, an agency, an automation or your own service. |
 | **Package link** | Everything | A ZIP (HTML, images, proof PDF, QR code, `manifest.json`) behind a link that works for a set number of days. |
 
+- **Sending an email to Braze** can take its content blocks along: only the email, the email and its named content
+  blocks, or the email and all of them (the subject line and preheader too). Each block becomes a Braze Content
+  Block, tagged and filed as the email is. The email template itself is whole HTML: it doesn't point at those blocks.
+- **Braze tags must be in Braze already** (Settings › Tags): Braze has no API to make one and refuses a request
+  naming one it doesn't have. Then the asset is sent without tags, and the delivery lists the ones to add; send it
+  again once they're there. The Tags page lists every tag Braze needs. The Braze destination's settings choose
+  whether tags go at all and whether the filing goes as tags. Its API key needs `templates.email.create`, `.update`
+  and `.list`, and `content_blocks.create`, `.update` and `.list`.
 - A destination **without an API key is a dry run**: the exact request is written out and shown on the delivery, and
   nothing leaves.
 - Keys are typed in on the page, kept apart from everything else and never shown again. An endpoint must be https and
@@ -89,7 +105,9 @@ The JSON an API endpoint gets:
 ```
 
 A mail piece has `direct_mail` instead (`front_html`, `back_html` or `html`, `tracking_url`, `qr_code_url`,
-`proof_pdf_url`, `merge_fields`), an image `image`, a content block `content_block`. It is sent with
+`proof_pdf_url`, `merge_fields`), an ad `ad` (`platform`, `headline`, `primary_text`, `description`, `cta`,
+`landing_url`, `tracking_url`, `images` with each one's address, size and placement), an image `image`, a content
+block `content_block`. It is sent with
 `Authorization: Bearer <key>` (or the header named on the destination).
 
 ## On AWS
@@ -112,7 +130,7 @@ Deployed at https://d2e0l5le8hxul5.cloudfront.net (account 248033170979, us-east
 
 | File | What |
 | --- | --- |
-| `src/tam/messages.py` | Emails and mail pieces: checks, versions, previews, the proof PDF. |
+| `src/tam/messages.py` | Emails, mail pieces and ads: checks, versions, previews, the proof PDF. |
 | `src/tam/blocks.py` | The content block library. |
 | `src/tam/images.py`, `kit.py`, `tags.py` | Images; headers, footers and brands; filing and tags. |
 | `src/tam/destinations.py`, `delivery.py` | Destinations and their keys; packages, sending, the record, the links handed out. |

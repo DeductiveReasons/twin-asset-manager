@@ -29,12 +29,16 @@ class Net:
     """Stands in for the network: remembers each request and answers like the destination would."""
 
     def __init__(self):
-        self.calls, self.fail = [], None
+        self.calls, self.fail, self.braze_tags = [], None, None  # braze_tags: the tags Braze has (None: any)
 
     def __call__(self, method, url, headers, body):
         self.calls.append({"method": method, "url": url, "headers": headers, "body": body})
         if self.fail and self.fail in url:
             return 400, {"message": "no such template"}
+        if self.braze_tags is not None and "braze.com" in url and set((body or {}).get("tags") or []) - set(self.braze_tags):
+            return 400, {"message": "Tags could not be found"}
+        if "graph.facebook.com" in url and url.endswith("/adimages"):
+            return 200, {"images": {body["name"]: {"hash": f"hash{len(self.calls)}", "url": "https://scontent.example/x.png"}}}
         if url.endswith("/templates/email/create"):
             return 201, {"email_template_id": f"tpl_{len(self.calls)}", "message": "success"}
         if url.endswith("/content_blocks/create"):
@@ -156,7 +160,7 @@ class Deliveries(Base):
         d = self.send("email", m["id"], braze["id"])[0]
         first = self.net.calls[-1]
         self.assertEqual((d["status"], first["url"], first["headers"]["Authorization"]), ("sent", "https://rest.iad-01.braze.com/templates/email/create", "Bearer key-1234567890abcd"))
-        self.assertEqual((first["body"]["template_name"], first["body"]["subject"], "tags" in first["body"]), ("Welcome", "Welcome to Twin", False))
+        self.assertEqual((first["body"]["template_name"], first["body"]["subject"], first["body"]["tags"]), ("Welcome", "Welcome to Twin", ["welcome"]))
         self.assertIn("Unsubscribe", first["body"]["body"])
         tpl = d["remote"]["email_template_id"]
         # changed here since: that destination is out of date, and the home page says so
@@ -177,6 +181,79 @@ class Deliveries(Base):
         self.assertEqual((d4["status"], self.net.calls[-1]["url"].rsplit("/", 1)[1]), ("sent", "create"))
         self.assertIn("made again", d4["detail"])
         self.assertEqual(len(self.call("GET", "/api/deliveries", query={"asset_id": m["id"]})["deliveries"]), 4)
+
+    def test_braze_gets_the_tagging_and_an_emails_content_blocks(self):
+        cta = self.call("POST", "/api/content-blocks", {"name": "CTA: Join", "tags": "cta", "block": {"type": "button", "text": "Join", "url": "https://www.twinhealth.com/join"}})
+        m = self.email(tags="Welcome", stage="Member Acquisition", objective="Registration", lifecycle="New leads", program="T2D", journey="T2D New leads",
+                       blocks=[{"type": "heading", "text": "Hello"}, {**cta["block"], "content_block_id": cta["content_block_id"]}, {"type": "divider"}])
+        braze = self.dest("braze", rest_endpoint="https://rest.iad-01.braze.com")
+        filed = ["Member Acquisition", "Registration", "New leads", "T2D", "T2D New leads"]
+        pre = self.call("GET", "/api/deliveries/preview", query={"asset_type": "email", "asset_id": m["id"]})
+        self.assertEqual((pre["tagging"], pre["blocks"]), (["welcome"] + filed, {"named": 1, "all": 4}))  # all: the subject line, the preheader, the heading and the button
+        # the email with its named content blocks: the block first, filed as the email is, then the email
+        out = self.send_with(m["id"], braze["id"], blocks="named")
+        self.assertEqual([(d["asset_type"], d["status"], d["tags_sent"]) for d in out], [("content_block", "sent", ["cta"] + filed), ("email", "sent", ["welcome"] + filed)])
+        block, email = self.net.calls[-2]["body"], self.net.calls[-1]["body"]
+        self.assertEqual((block["name"], block["tags"], email["tags"]), ("CTA_Join", ["cta"] + filed, ["welcome"] + filed))
+        self.assertIn("Member Acquisition > Registration > New leads. T2D. Journey: T2D New leads", block["description"])
+        self.assertEqual(out[0]["sent_with"], m["id"])
+        self.assertEqual(len(self.send_with(m["id"], braze["id"], blocks="all")), 5)
+        # a tag Braze doesn't have: it goes without tags, and says which to add
+        self.net.braze_tags = ["welcome"]
+        d = self.send("email", m["id"], braze["id"])[0]
+        self.assertEqual((d["status"], d["tags_sent"], d["tags_dropped"], "tags" in self.net.calls[-1]["body"]), ("sent", [], ["welcome"] + filed, False))
+        self.assertIn("Add them in Braze", d["detail"])
+        self.assertEqual(self.call("GET", f"/api/messages/{m['id']}")["sent_to"][0]["tags_dropped"], ["welcome"] + filed)
+        # only its own tags, or none, by the destination's settings
+        self.call("PATCH", f"/api/destinations/{braze['id']}", {"settings": {"tag_filing": False}})
+        self.assertEqual(self.send("email", m["id"], braze["id"])[0]["tags_sent"], ["welcome"])
+        self.call("PATCH", f"/api/destinations/{braze['id']}", {"settings": {"send_tags": False}})
+        self.assertEqual((self.send("email", m["id"], braze["id"])[0]["tags_sent"], "tags" in self.net.calls[-1]["body"]), ([], False))
+
+    def send_with(self, mid, *dest_ids, **more):
+        return self.call("POST", "/api/deliveries", {"asset_type": "email", "asset_id": mid, "destination_ids": list(dest_ids), **more})["deliveries"]
+
+    def test_an_ad_goes_to_meta_an_endpoint_and_a_package(self):
+        from tam import images
+        sq = images.add(self.ctx, "Square", demo.hero((79, 70, 229), (165, 180, 252), 80, 80), tags=["ad"])
+        wide = images.add(self.ctx, "Wide", demo.hero((79, 70, 229), (165, 180, 252), 191, 100))
+        self.call("POST", "/api/messages", {"channel": "ad", "name": "Empty"})
+        ad = self.call("POST", "/api/messages", {"channel": "ad", "name": "Eligible", "platform": "meta", "headline": "You may be eligible", "primary_text": "From {{account:name}}",
+                                                 "cta": "Check eligibility", "landing_url": "https://www.twinhealth.com/start", "journey": "T2D New leads", "tags": "paid",
+                                                 "images": [{"asset_id": sq}, {"asset_id": wide}, {"asset_id": sq}]})
+        self.assertEqual([(i["asset_id"], i["placement"]) for i in ad["images"]], [(sq, "square"), (wide, "landscape")])  # each fits its shape; no doubles
+        self.assertEqual(ad["tracking"], {"utm_source": "meta", "utm_medium": "paid_social", "utm_campaign": "t2d-new-leads", "utm_content": ad["id"]})
+        self.call("POST", "/api/messages", {"channel": "ad", "name": "Bad", "cta": "Buy now"}, status=400)
+        long = self.call("PATCH", f"/api/messages/{ad['id']}", {"headline": "x" * 60})
+        self.assertEqual((long["version"], [c["text"][:28] for c in long["checks"] if "characters" in c["text"]]), (2, ["The headline is 60 character"]))
+        brand = self.call("POST", "/api/kit/brand", {"name": "Northwind"})
+        seen = self.call("POST", "/api/preview", {"channel": "ad", "id": ad["id"], "brand_id": brand["id"], **{k: long[k] for k in ("platform", "primary_text", "headline", "cta", "landing_url", "images")}})
+        self.assertIn("From Northwind", seen["html"])
+        self.assertTrue(seen["tracking_url"].startswith("https://www.twinhealth.com/start?utm_source=meta&utm_medium=paid_social"))
+        self.assertEqual(self.call("GET", f"/api/images/{sq}")["used_in"], [{"kind": "ad", "id": ad["id"], "name": "Eligible"}])
+        # Meta: each image into the ad account's library, its hash kept
+        meta = self.call("POST", "/api/destinations", {"kind": "meta", "name": "Meta", "api_key": "token-1234567890abcd"})
+        self.assertFalse(meta["live"])  # no ad account yet
+        self.call("PATCH", f"/api/destinations/{meta['id']}", {"settings": {"ad_account_id": "12 34"}}, status=400)
+        meta = self.call("PATCH", f"/api/destinations/{meta['id']}", {"settings": {"ad_account_id": "1234567890"}, "api_key": "token-1234567890abcd"})
+        self.assertEqual((meta["live"], meta["endpoint"]), (True, "https://graph.facebook.com/v21.0/act_1234567890"))
+        hook, share = self.dest("webhook", endpoint="https://partner.example.com/assets"), self.dest("share", key="")
+        out = self.call("POST", "/api/deliveries", {"asset_type": "ad", "asset_id": ad["id"], "destination_ids": [meta["id"], hook["id"], share["id"]], "brand_id": brand["id"]})["deliveries"]
+        self.assertEqual([d["status"] for d in out], ["sent"] * 3, [d["detail"] for d in out])
+        ups = [c for c in self.net.calls if c["url"].endswith("/adimages")]
+        self.assertEqual((len(ups), ups[0]["url"], ups[0]["headers"]["Authorization"]), (2, "https://graph.facebook.com/v21.0/act_1234567890/adimages", "Bearer token-1234567890abcd"))
+        import base64
+        self.assertEqual(base64.b64decode(ups[0]["body"]["bytes"])[:4], b"\x89PNG")
+        self.assertEqual(sorted(out[0]["remote"]), sorted([f"image hash {sq}", f"image hash {wide}"]))
+        self.assertLess(len(json.dumps(out[0]["requests"])), 6000)  # the record keeps the request without the whole picture
+        sent = next(c for c in self.net.calls if "partner.example.com" in c["url"])["body"]
+        self.assertEqual((sent["asset"]["type"], sent["ad"]["primary_text"], sent["ad"]["cta"], [i["placement"] for i in sent["ad"]["images"]]),
+                         ("ad", "From Northwind", "Check eligibility", ["square", "landscape"]))
+        self.assertEqual(sent["asset"]["tagging"], ["paid", "T2D New leads"])
+        z = zipfile.ZipFile(io.BytesIO(self.call("GET", "/p/" + out[2]["link"].rsplit("/", 1)[1]).body))
+        self.assertEqual(sorted(n.split("/")[0] for n in z.namelist()), ["ad.txt", "images", "images", "manifest.json"])
+        self.assertEqual(self.send("ad", self.call("GET", "/api/messages", query={"search": "Empty"})["messages"][0]["id"], share["id"], status=409)["error"][:22], "Not ready to send: No ")
+        self.assertEqual(self.send("image", sq, meta["id"])[0]["status"], "sent")  # one image on its own
 
     def test_a_content_block_and_an_image_go_on_their_own(self):
         cb = self.call("POST", "/api/content-blocks", {"name": "CTA: Join now!", "block": {"type": "button", "text": "Join", "url": "https://www.twinhealth.com/join"}})
@@ -234,7 +311,7 @@ class Samples(Base):
         self.assertTrue(demo.seed(self.ctx))
         self.assertFalse(demo.seed(self.ctx))
         msgs = self.call("GET", "/api/messages")["messages"]
-        self.assertEqual(sorted(m["channel"] for m in msgs), ["direct_mail"] * 2 + ["email"] * 3)
+        self.assertEqual(sorted(m["channel"] for m in msgs), ["ad"] + ["direct_mail"] * 2 + ["email"] * 3)
         self.assertEqual(len(self.call("GET", "/api/messages", query={"lifecycle": "New leads", "channel": "email"})["messages"]), 2)
         self.assertEqual(len(self.call("GET", "/api/messages", query={"tag": "postcard"})["messages"]), 1)
         dests = {d["kind"]: d for d in self.call("GET", "/api/destinations")["destinations"]}
@@ -243,7 +320,7 @@ class Samples(Base):
             for d in self.send(m["channel"], m["id"], dests["share"]["id"], dests["webhook"]["id"], brand=brand):
                 self.assertIn(d["status"], ("sent", "dry_run"), d["detail"])
         tags = {t["tag"]: t for t in self.call("GET", "/api/tags")["tags"]}
-        self.assertEqual((tags["sample"]["emails"], tags["sample"]["direct_mail"], tags["sample"]["images"]), (3, 2, 5))
+        self.assertEqual((tags["sample"]["emails"], tags["sample"]["direct_mail"], tags["sample"]["ads"], tags["sample"]["images"]), (3, 2, 1, 7))
         kit = self.call("GET", "/api/kit")
         self.assertEqual((len(kit["headers"]), len(kit["footers"]), len(kit["brands"]), kit["headers"][0]["emails"]), (2, 1, 2, 3))
 

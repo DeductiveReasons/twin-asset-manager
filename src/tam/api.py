@@ -34,7 +34,9 @@ def handle(ctx, method, path, query=None, body=None):
 def me(ctx, req):
     return {"user": ctx.user, "site": ctx.site, "statuses": messages.STATUSES, "channels": messages.CHANNELS, "taxonomy": tags.get_taxonomy(ctx),
             "filing": [{"field": f, "list": lst, "label": label} for f, (lst, label) in tags.FILING.items()],
-            "asset_types": [{"type": t, "name": destinations.TYPE_NAMES[t]} for t in destinations.ASSET_TYPES], "brands": kit.brands(ctx)}
+            "asset_types": [{"type": t, "name": destinations.TYPE_NAMES[t]} for t in destinations.ASSET_TYPES], "brands": kit.brands(ctx),
+            "ad": {"platforms": [{"id": k, "name": v[0], "limits": {"headline": v[3], "primary_text": v[4], "description": v[5]}} for k, v in messages.AD_PLATFORMS.items()],
+                   "ctas": [c for c in messages.AD_CTAS if c], "placements": [{"id": k, "name": v[0]} for k, v in messages.AD_PLACEMENTS.items()]}}
 
 
 @route("GET", "/api/overview")
@@ -43,6 +45,7 @@ def overview(ctx, req):
     stale = delivery.out_of_date(ctx)
     return {"emails": sum(1 for m in msgs if m.get("channel") == "email" and m.get("status") != "archived"),
             "direct_mail": sum(1 for m in msgs if m.get("channel") == "direct_mail" and m.get("status") != "archived"),
+            "ads": sum(1 for m in msgs if m.get("channel") == "ad" and m.get("status") != "archived"),
             "approved": sum(1 for m in msgs if m.get("status") == "approved"), "in_review": sum(1 for m in msgs if m.get("status") == "in_review"),
             "images": sum(1 for a in ctx.repo.query("ASSET") if a.get("status") == "ready"), "content_blocks": len(ctx.repo.query("CBLOCK")),
             "destinations": len(ctx.repo.query("DEST")), "deliveries": len(ctx.repo.query("DELIVERY")), "out_of_date": stale}
@@ -214,6 +217,11 @@ def dest_test(ctx, req, did):
 @route("GET", "/api/deliveries")
 def dlv_list(ctx, req):
     return {"deliveries": delivery.list_deliveries(ctx, req["query"])}
+
+
+@route("GET", "/api/deliveries/preview")
+def dlv_preview(ctx, req):
+    return delivery.preview(ctx, req["query"].get("asset_type"), req["query"].get("asset_id") or "")
 
 
 @route("POST", "/api/deliveries")

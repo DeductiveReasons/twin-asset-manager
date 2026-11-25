@@ -1,7 +1,9 @@
 """Sample assets, so a new asset manager isn't empty: two brands, a few images (drawn here), headers and a footer, three
 emails and two mail pieces filed under Member Acquisition > Registration, and three destinations (Braze and a print
 partner's API, both dry runs until they're given a key, and a package link). Everything is tagged "sample". Made once,
-the first time the asset manager is opened with nothing in it (SETTINGS / seeded)."""
+the first time the asset manager is opened with nothing in it (SETTINGS / seeded). Sample ads (two images, an ad and
+a Meta Ads destination) came later, so they're made on their own, once, wherever the first samples are
+(SETTINGS / seeded_ads)."""
 import struct
 import zlib
 
@@ -47,16 +49,34 @@ def logo(c1, c2, w=240, h=80):
 
 
 def seed(ctx):
-    """Makes the sample assets, once. Returns whether it did."""
-    if ctx.repo.get("SETTINGS", "seeded") or ctx.repo.query("MSG", 1) or ctx.repo.query("ASSET", 1):
-        return False
-    ctx.repo.put({"pk": "SETTINGS", "sk": "seeded", "at": iso(ctx.clock())})
+    """Makes the sample assets, once. Returns whether it made any."""
+    made = False
     user, ctx.user = ctx.user, "sample assets"
     try:
-        _seed(ctx)
+        if not (ctx.repo.get("SETTINGS", "seeded") or ctx.repo.query("MSG", 1) or ctx.repo.query("ASSET", 1)):
+            ctx.repo.put({"pk": "SETTINGS", "sk": "seeded", "at": iso(ctx.clock())})
+            _seed(ctx)
+            made = True
+        if ctx.repo.get("SETTINGS", "seeded") and not ctx.repo.get("SETTINGS", "seeded_ads"):
+            ctx.repo.put({"pk": "SETTINGS", "sk": "seeded_ads", "at": iso(ctx.clock())})
+            _seed_ads(ctx)
+            made = True
     finally:
         ctx.user = user
-    return True
+    return made
+
+
+def _seed_ads(ctx):
+    indigo, lilac = (79, 70, 229), (165, 180, 252)
+    square = images.add(ctx, "Ad square: You may be eligible", hero(indigo, lilac, 540, 540), tags=["sample", "ad", "square"], alt="You may be eligible for Twin")
+    wide = images.add(ctx, "Ad landscape: You may be eligible", hero(indigo, lilac, 600, 314), tags=["sample", "ad", "landscape"], alt="You may be eligible for Twin")
+    messages.create(ctx, {
+        "channel": "ad", "name": "New leads ad: You may be eligible", "platform": "meta", "stage": "Member Acquisition", "objective": "Registration", "lifecycle": "New leads",
+        "program": "T2D", "journey": "T2D New leads: Low acuity", "tags": ["sample", "paid-social"], "headline": "You may be eligible for Twin",
+        "primary_text": "Lower your blood sugar with a plan built around your own body. Available at no cost through {{account:name}}.",
+        "link_description": "Check in two minutes", "cta": "Check eligibility", "landing_url": "https://www.twinhealth.com/start",
+        "images": [{"asset_id": square}, {"asset_id": wide}]})
+    destinations.create(ctx, {"kind": "meta", "name": "Meta Ads", "notes": "A dry run until it has the ad account id and a system user's access token (ads_management)."})
 
 
 def _seed(ctx):
@@ -124,6 +144,7 @@ def _seed(ctx):
         messages.update(ctx, mid, {"status": "approved"})
 
     destinations.create(ctx, {"kind": "braze", "name": "Braze", "settings": {"rest_endpoint": "https://rest.iad-01.braze.com"},
-                              "notes": "A dry run until it has an API key (Braze: Settings > APIs and Identifiers; it needs templates.email.* and content_blocks.*)."})
+                              "notes": "A dry run until it has an API key (Braze: Settings > APIs and Identifiers; it needs templates.email.create, .update and .list, "
+                                       "and content_blocks.create, .update and .list). Tags must be in Braze already (Settings > Tags): the Tags page here lists them."})
     destinations.create(ctx, {"kind": "webhook", "name": "Print partner API", "notes": "A dry run until it has the partner's endpoint and key."})
     destinations.create(ctx, {"kind": "share", "name": "Agency package link", "settings": {"days": 14}})

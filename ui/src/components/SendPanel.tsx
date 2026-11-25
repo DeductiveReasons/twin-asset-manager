@@ -1,7 +1,7 @@
 // Sending one asset on: choose the destinations that take this kind of asset and the brand it's rendered for, send,
 // and see what each one said. Below, where this asset is now (and which destinations have an older version).
 import { useEffect, useState } from 'react';
-import { ago, api, Check, Delivery, Destination, SentTo, stamp } from '../api';
+import { ago, api, channelName, Check, Delivery, Destination, SendPreview, SentTo, stamp } from '../api';
 import { useMe, useToast } from '../main';
 import { Status, useCopy } from './Bits';
 
@@ -11,10 +11,15 @@ export function DeliveryRow({ d, open = false }: { d: Delivery; open?: boolean }
   return (
     <div className="delivery">
       <div className="row wrap">
-        <Status s={d.status} /><b>{d.destination_name}</b>{d.brand_name && <span className="tag">{d.brand_name}</span>}
+        <Status s={d.status} /><b>{d.destination_name}</b>{d.sent_with && <span className="tag accent" title={`Sent along with ${d.sent_with}`}>{channelName(d.asset_type)}: {d.asset_name}</span>}{d.brand_name && <span className="tag">{d.brand_name}</span>}
         <span className="small muted grow">{d.detail}</span>
         {d.requests.length > 0 && <button className="btn sm ghost" onClick={() => setShow(!show)}>{show ? 'Hide' : 'Show'} the request</button>}
       </div>
+      {((d.tags_sent || []).length > 0 || (d.tags_dropped || []).length > 0) && (
+        <div className="small" style={{ marginTop: 6 }}>
+          {(d.tags_sent || []).length > 0 && <><span className="muted">{d.status === 'dry_run' ? 'Would be tagged' : 'Tagged'}</span> {d.tags_sent!.map((t) => <span key={t} className="tag accent">{t}</span>)}</>}
+          {(d.tags_dropped || []).length > 0 && <><span style={{ color: 'var(--warn)', fontWeight: 650 }}>Went without tags: add these in Braze, then send again</span> {d.tags_dropped!.map((t) => <span key={t} className="tag">{t}</span>)}</>}
+        </div>)}
       {d.link && <div className="row" style={{ marginTop: 6 }}><code className="wrap-code grow">{d.link}</code><button className="btn sm" onClick={() => copy(d.link!, 'Link copied')}>Copy</button>
         <a className="btn sm" href={d.link} target="_blank" rel="noreferrer">Open</a></div>}
       {show && d.requests.map((r, i) => (
@@ -35,16 +40,19 @@ export default function SendPanel({ assetType, assetId, sent, checks = [], dirty
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [results, setResults] = useState<Delivery[]>([]);
+  const [pre, setPre] = useState<SendPreview | null>(null);
+  const [blocks, setBlocks] = useState<'' | 'named' | 'all'>('');
+  useEffect(() => { api<SendPreview>('GET', `/api/deliveries/preview?asset_type=${assetType}&asset_id=${assetId}`).then(setPre).catch(() => {}); }, [assetType, assetId, sent]);
   useEffect(() => { api<{ destinations: Destination[] }>('GET', '/api/destinations').then((r) => setDests(r.destinations.filter((d) => d.accepts.includes(assetType)))).catch((e) => toast(e.message, true)); }, [assetType]);
   const stops = checks.filter((c) => c.level === 'stop');
   const toggle = (id: string) => setChosen((c) => (c.includes(id) ? c.filter((x) => x !== id) : [...c, id]));
   const send = async () => {
     setBusy(true);
     try {
-      const r = await api<{ deliveries: Delivery[] }>('POST', '/api/deliveries', { asset_type: assetType, asset_id: assetId, destination_ids: chosen, brand_id: brand, note });
+      const r = await api<{ deliveries: Delivery[] }>('POST', '/api/deliveries', { asset_type: assetType, asset_id: assetId, destination_ids: chosen, brand_id: brand, note, blocks });
       setResults(r.deliveries);
       const bad = r.deliveries.filter((d) => d.status === 'failed').length;
-      toast(bad ? `${bad} of ${r.deliveries.length} failed` : `Sent to ${r.deliveries.length} destination${r.deliveries.length === 1 ? '' : 's'}`, !!bad);
+      toast(bad ? `${bad} of ${r.deliveries.length} failed` : `${r.deliveries.length} sent`, !!bad);
       onSent();
     } catch (e: any) { toast(e.message, true); } finally { setBusy(false); }
   };
@@ -69,6 +77,20 @@ export default function SendPanel({ assetType, assetId, sent, checks = [], dirty
             })}
           </div>
         </div>
+        {pre && (
+          <div className="field"><span className="label">Tagging that goes with it</span>
+            <div>{pre.tagging.length ? pre.tagging.map((t) => <span key={t} className="tag accent">{t}</span>) : <span className="small muted">None: it has no tags{assetType === 'image' || assetType === 'content_block' ? '' : ' and no filing'}.</span>}</div>
+            <div className="hint">Its tags{assetType === 'image' || assetType === 'content_block' ? '' : ' and its filing'}. Braze takes them as Braze tags (each must be in Braze already, under Settings › Tags: one it doesn't have, and the asset goes without tags and says so); an API endpoint and a package link get them in the package.
+              {assetType === 'content_block' && ' Sent along with an email, a content block takes that email\'s filing too.'}</div>
+          </div>)}
+        {assetType === 'email' && pre?.blocks && (
+          <label className="field"><span>Its content blocks</span>
+            <select value={blocks} onChange={(e) => setBlocks(e.target.value as any)}>
+              <option value="">Only the email</option>
+              <option value="named">The email and its {pre.blocks.named} named content block{pre.blocks.named === 1 ? '' : 's'}</option>
+              <option value="all">The email and all {pre.blocks.all} of its content blocks (the subject line and preheader too)</option>
+            </select>
+            <div className="hint">Each content block goes to the destinations that take content blocks (Braze: a Content Block each), tagged and filed as this email is. A named block is one a person made or named in the library.</div></label>)}
         <div className="grid2">
           <label className="field"><span>Rendered for</span>
             <select value={brand} onChange={(e) => setBrand(e.target.value)}><option value="">No brand</option>{me.brands.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</select>
@@ -81,12 +103,14 @@ export default function SendPanel({ assetType, assetId, sent, checks = [], dirty
       {results.length > 0 && <div className="stack"><h3>What happened</h3>{results.map((d) => <DeliveryRow key={d.id} d={d} open={d.status === 'failed'} />)}</div>}
       {sent.length > 0 && (
         <div><h3>Where it is now</h3>
-          <table className="list"><thead><tr><th>Destination</th><th>Brand</th><th>Version there</th><th>Sent</th><th>Its id there</th></tr></thead>
+          <table className="list"><thead><tr><th>Destination</th><th>Brand</th><th>Version there</th><th>Sent</th><th>Its id and tags there</th></tr></thead>
             <tbody>{sent.map((s) => (
               <tr key={s.destination_id + s.brand_id}><td><b>{s.destination_name}</b></td><td>{s.brand_name || <span className="muted">None</span>}</td>
                 <td>v{s.version} {s.current ? <span className="pill live">current</span> : <span className="pill paused">out of date</span>}{s.status === 'dry_run' && <span className="pill draft" style={{ marginLeft: 4 }}>dry run</span>}</td>
                 <td className="small muted">{stamp(s.at)} · {s.by}</td>
-                <td className="small">{s.link ? <a href={s.link} target="_blank" rel="noreferrer">Package link</a> : Object.entries(s.remote).map(([k, v]) => <div key={k}><span className="muted">{k.replace(/_/g, ' ')}</span> <code>{v}</code></div>)}</td></tr>))}
+                <td className="small">{s.link ? <a href={s.link} target="_blank" rel="noreferrer">Package link</a> : Object.entries(s.remote).map(([k, v]) => <div key={k}><span className="muted">{k.replace(/_/g, ' ')}</span> <code>{v}</code></div>)}
+                  {(s.tags_sent || []).length > 0 && <div>{s.tags_sent!.map((t) => <span key={t} className="tag accent">{t}</span>)}</div>}
+                  {(s.tags_dropped || []).length > 0 && <div style={{ color: 'var(--warn)' }}>Without tags: add {s.tags_dropped!.join(', ')} in Braze</div>}</td></tr>))}
             </tbody></table></div>)}
     </div>
   );
