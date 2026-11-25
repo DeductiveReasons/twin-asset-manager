@@ -106,7 +106,7 @@ python scripts/deploy.py --profile cdp --ui       # only the page
 python scripts/deploy.py --profile cdp --plan     # what would change
 ```
 
-Not deployed yet.
+Deployed at https://d2e0l5le8hxul5.cloudfront.net (account 248033170979, us-east-2; everything is named `tam-...`).
 
 ## Where things are
 
