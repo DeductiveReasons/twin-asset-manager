@@ -1,0 +1,29 @@
+/* Twin Asset Manager's own pieces, on top of the Marketing Engine's styles */
+.title-input { font-size: 20px; font-weight: 750; letter-spacing: -0.01em; border-color: transparent; background: transparent; padding: 4px 8px; min-width: 240px; }
+.title-input:hover, .title-input:focus { border-color: var(--line); background: #fff; }
+.msg-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 14px; }
+.msg-card { padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; cursor: pointer; text-decoration: none; color: inherit; }
+.msg-card:hover { border-color: #c7d2fe; }
+.msg-card .subj { font-weight: 650; }
+.msg-card .foot { margin-top: auto; display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.tag.pick { cursor: pointer; }
+.tag.pick:hover { background: var(--accent-soft); color: var(--accent-ink); }
+.dest-pick { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 10px; }
+.dest-opt { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; cursor: pointer; }
+.dest-opt input { width: auto; margin-top: 3px; }
+.dest-opt.chosen { border-color: var(--accent); background: #fafaff; }
+.delivery { border: 1px solid var(--line); border-radius: 11px; padding: 10px 12px; background: #fff; }
+pre.req { background: #0f172a; color: #e2e8f0; border-radius: 10px; padding: 12px; font-size: 12px; overflow: auto; max-height: 360px; margin: 6px 0 0; white-space: pre-wrap; word-break: break-word; }
+.kit-row .ty { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; font-weight: 750; color: var(--muted); background: var(--line2); padding: 2px 7px; border-radius: 6px; }
+.filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.filters select, .filters input { width: auto; min-width: 150px; }
+.btn.disabled { opacity: .6; pointer-events: none; }
+.dest-card { padding: 16px; display: flex; flex-direction: column; gap: 8px; }
+.swatch { display: inline-block; width: 14px; height: 14px; border-radius: 4px; border: 1px solid var(--line); vertical-align: -2px; margin-right: 6px; }
+.tax-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.tax-item { display: inline-flex; align-items: center; gap: 6px; padding: 3px 4px 3px 10px; border-radius: 8px; background: var(--line2); font-size: 13px; }
+.tax-item button { border: 0; background: none; cursor: pointer; color: var(--muted); padding: 0 4px; }
+.tax-item .n { color: var(--muted); font-size: 11.5px; }
+.pill, .tag { white-space: nowrap; }
+.html-field > span.row { display: flex; align-items: baseline; }
+.html-field .count { margin-left: auto; font-weight: 400; }

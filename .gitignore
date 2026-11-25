@@ -1,0 +1,12 @@
+.env
+.local/
+__pycache__/
+.venv/
+ui/node_modules/
+ui/dist/
+*.p8
+infra/.terraform/
+infra/build/
+*.tfstate
+*.tfstate.*
+*.tfplan
