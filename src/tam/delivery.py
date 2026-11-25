@@ -105,8 +105,9 @@ def filing_of(rec):
 
 
 def block_users(ctx, cb):
-    """The emails a content block is in, once each: their records."""
-    return [m for m in (ctx.repo.get("MSG", mid) for mid in dict.fromkeys(u["message_id"] for u in blockslib.usage(ctx).get(cb, []))) if m]
+    """The emails a content block is in, once each: their records, the oldest first."""
+    found = [m for m in (ctx.repo.get("MSG", mid) for mid in dict.fromkeys(u["message_id"] for u in blockslib.usage(ctx).get(cb, []))) if m]
+    return sorted(found, key=lambda m: (m.get("created_at") or "", m["sk"]))  # the oldest first, so the order stays the same from one send to the next
 
 
 def tagging(rec, filed=None, with_filing=True):
