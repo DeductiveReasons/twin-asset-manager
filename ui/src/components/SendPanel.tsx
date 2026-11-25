@@ -81,8 +81,11 @@ export default function SendPanel({ assetType, assetId, sent, checks = [], dirty
           <div className="field"><span className="label">Tagging that goes with it</span>
             <div>{pre.tagging.length ? pre.tagging.map((t) => <span key={t} className="tag accent">{t}</span>) : <span className="small muted">None: it has no tags{assetType === 'image' || assetType === 'content_block' ? '' : ' and no filing'}.</span>}</div>
             <div className="hint">Its tags{assetType === 'image' || assetType === 'content_block' ? '' : ' and its filing'}. Braze takes them as Braze tags (each must be in Braze already, under Settings › Tags: one it doesn't have, and the asset goes without tags and says so); an API endpoint and a package link get them in the package.
-              {assetType === 'content_block' && ' Sent along with an email, a content block takes that email\'s filing too.'}</div>
+              {assetType === 'content_block' && ' A content block is filed under every email it\'s in: their campaign ids, journeys and stages.'}</div>
           </div>)}
+        {assetType === 'email' && dests.some((d) => chosen.includes(d.id) && d.kind === 'braze' && d.settings.link_blocks !== false) && (
+          <div className="banner info">In Braze this email is built out of Content Blocks: each of its blocks goes first (only the ones Braze doesn't have this version of), then a template that points at them.
+            Change a block later and Braze gets it once, for every email that uses it. Each email's links still carry its own campaign id and UTM tags.</div>)}
         {assetType === 'email' && pre?.blocks && (
           <label className="field"><span>Its content blocks</span>
             <select value={blocks} onChange={(e) => setBlocks(e.target.value as any)}>
@@ -90,7 +93,7 @@ export default function SendPanel({ assetType, assetId, sent, checks = [], dirty
               <option value="named">The email and its {pre.blocks.named} named content block{pre.blocks.named === 1 ? '' : 's'}</option>
               <option value="all">The email and all {pre.blocks.all} of its content blocks (the subject line and preheader too)</option>
             </select>
-            <div className="hint">Each content block goes to the destinations that take content blocks (Braze: a Content Block each), tagged and filed as this email is. A named block is one a person made or named in the library.</div></label>)}
+            <div className="hint">For destinations that don't build the email out of its blocks already. Each content block goes to the ones that take content blocks, filed under every email it's in. A named block is one a person made or named in the library.</div></label>)}
         <div className="grid2">
           <label className="field"><span>Rendered for</span>
             <select value={brand} onChange={(e) => setBrand(e.target.value)}><option value="">No brand</option>{me.brands.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</select>

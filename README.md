@@ -56,12 +56,13 @@ Python 3.12, standard library only (boto3 on AWS, which Lambda has). The page is
 
 ### Tagging
 
-- **Filing** (messages): Customer stage › Objective › Lifecycle journey, plus the program and the journey the message
-  belongs to. The lists are on the Tags page; a name typed on a message that isn't in a list yet is added.
+- **Filing** (messages): Customer stage › Objective › Lifecycle journey, plus the program, the journey the message
+  belongs to and its **campaign id**. The campaign id goes wherever the message does: it's the default `utm_campaign`
+  and `utm_id` of its links, and a tag on the message and on every content block it's built from. The lists are on the Tags page; a name typed on a message that isn't in a list yet is added.
 - **Tags**: free words on images, content blocks, brands and messages.
 - **Tagging at a destination**: every asset goes with its tags and its filing. Braze takes them as Braze tags; an API
   endpoint and a package link get them in the package (`asset.tags`, `asset.filing`, `asset.tagging`). A content
-  block has no filing of its own: sent along with an email, it takes that email's.
+  block has no filing of its own: it's filed under every email it's in, so it carries each of their campaign ids.
 - **UTM tags**: on an email's links when link tracking is on, and always on a mail piece's or an ad's landing page. Source and
   medium by channel, the campaign from the journey, the content the message id, unless set. Only tags: nothing about a
   person, since who gets it isn't known here.
@@ -76,9 +77,21 @@ Python 3.12, standard library only (boto3 on AWS, which Lambda has). The page is
 | **API endpoint** | Everything | One JSON `POST` per asset with the whole package, for a print vendor, an agency, an automation or your own service. |
 | **Package link** | Everything | A ZIP (HTML, images, proof PDF, QR code, `manifest.json`) behind a link that works for a set number of days. |
 
-- **Sending an email to Braze** can take its content blocks along: only the email, the email and its named content
-  blocks, or the email and all of them (the subject line and preheader too). Each block becomes a Braze Content
-  Block, tagged and filed as the email is. The email template itself is whole HTML: it doesn't point at those blocks.
+- **In Braze an email is built out of Content Blocks** (the Braze destination's setting, on by default). Sending an
+  email sends each block of its body first, as a Braze Content Block (only the ones Braze doesn't have this version
+  of), then a template that is the header and footer around `{{content_blocks.${NAME}}}` for each block. A block is
+  named once in Braze and keeps that name. Dividers and spacers stay in the template; custom-HTML emails go whole.
+- **One block, each email's own campaign id.** A shared block's links end `?{{tam_utm}}`, and each template begins
+  `{% assign tam_utm = "utm_source=email&utm_medium=email&utm_campaign=<campaign id>&utm_content=<msg id>&utm_id=<campaign id>" %}`,
+  so Braze fills in the tags of whichever email is being sent. With link tracking off the variable is empty. An
+  email's own ending on a shared link (`?lid=...`) doesn't carry over to Braze.
+- **The pipeline.** With it on (the Braze destination's setting, on by default), anything Braze already has is sent
+  again by itself when it changes here: an approved email that's edited, or a content block changed in the library
+  (the block once, then each approved email that uses it). A draft or in-review email never goes by itself. A second
+  setting sends every email to Braze the moment it's approved. Each automatic send is a delivery in the record,
+  marked "Pipeline". **Sync now** on a destination sends everything it has an older version of.
+- With that setting off, an email goes to Braze as whole HTML, and can take its content blocks along as separate
+  Content Blocks: only the email, the email and its named blocks, or the email and all of them.
 - **Braze tags must be in Braze already** (Settings › Tags): Braze has no API to make one and refuses a request
   naming one it doesn't have. Then the asset is sent without tags, and the delivery lists the ones to add; send it
   again once they're there. The Tags page lists every tag Braze needs. The Braze destination's settings choose

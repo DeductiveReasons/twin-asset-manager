@@ -108,21 +108,21 @@ def _seed(ctx):
     tracking = {"enabled": True, "source": "", "medium": "", "campaign": "", "content": "", "term": ""}
     e1 = messages.create(ctx, {
         "channel": "email", "name": "New leads 1: You're eligible", "subject": "{{${first_name} | default: 'Hi'}}, you're eligible for Twin", "preheader": "A program built around your own numbers.",
-        **filing, "lifecycle": "New leads", "journey": "T2D New leads: Low acuity", "tags": ["sample", "welcome"], "link_tracking": tracking,
+        **filing, "lifecycle": "New leads", "journey": "T2D New leads: Low acuity", "campaign_id": "T2D-NL-LOW-01", "tags": ["sample", "welcome"], "link_tracking": tracking,
         "blocks": [{"type": "image", "asset_id": hero_a, "alt": "A fresh start with Twin", "width": "full", "link": ""},
                    {"type": "heading", "text": "You're eligible for Twin", "level": 1},
                    {"type": "text", "text": "Hi {{${first_name} | default: 'there'}},\n\n{{account:name}} has partnered with Twin Health to help you take control of your blood sugar, with a care team and a plan built around your own body."},
                    linked(cta), linked(fine)]})
     e2 = messages.create(ctx, {
         "channel": "email", "name": "New leads 2: How it works", "subject": "How Twin works, in three steps", "preheader": "Sensors, a plan made for you, and a care team.",
-        **filing, "lifecycle": "New leads", "journey": "T2D New leads: Low acuity", "tags": ["sample", "education"], "link_tracking": tracking,
+        **filing, "lifecycle": "New leads", "journey": "T2D New leads: Low acuity", "campaign_id": "T2D-NL-LOW-02", "tags": ["sample", "education"], "link_tracking": tracking,
         "blocks": [{"type": "image", "asset_id": hero_b, "alt": "See what your numbers could look like", "width": "full", "link": ""},
                    {"type": "heading", "text": "Three steps to a healthier metabolism", "level": 1},
                    {"type": "text", "text": "**1. Sensors** show how your body responds to food, sleep and activity.\n**2. Your plan** is built from those numbers.\n**3. Your care team** helps you stick with it."},
                    linked(cta), linked(fine)]})
     messages.create(ctx, {
         "channel": "email", "name": "Aged leads: Still interested?", "subject": "Still thinking about Twin?", "preheader": "Your spot is open. It takes five minutes.",
-        **filing, "lifecycle": "Aged leads", "journey": "T2D Aged leads: Low acuity", "tags": ["sample", "nudge"], "link_tracking": tracking,
+        **filing, "lifecycle": "Aged leads", "journey": "T2D Aged leads: Low acuity", "campaign_id": "T2D-AL-LOW-01", "tags": ["sample", "nudge"], "link_tracking": tracking,
         "blocks": [{"type": "heading", "text": "Your spot is still open", "level": 1},
                    {"type": "text", "text": "Hi {{${first_name} | default: 'there'}},\n\nYou looked at Twin a while ago. Registering takes about five minutes, and it's covered by {{account:name}}."},
                    linked(cta), linked(fine)]})

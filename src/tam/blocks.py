@@ -300,17 +300,22 @@ def update(ctx, cb, body):
 def _reword_line(ctx, t, old, new):
     for m in _emails(ctx):
         if str(m.get(t) or "").strip() == old:
+            from .delivery import pipeline
             from .messages import bump
             bump(ctx, m, {t: new}, f"The {'subject line' if t == 'subject' else 'preheader'} changed in the library")
+            pipeline(ctx, m["sk"], "Its content block changed")
 
 
 def _touch_users(ctx, cb):
     """A content block changed: every email that uses it is a new version (what it sends changed), so a destination
     that has the old one shows as out of date."""
+    from .delivery import pipeline, sync
     from .messages import bump
     for m in _emails(ctx):
         if any(b.get("content_block_id") == cb for b in m.get("blocks") or []):
             bump(ctx, m, {}, f"Content block {cb} changed in the library")
+            pipeline(ctx, m["sk"], "Its content block changed")
+    sync(ctx, "content_block", cb, "Edited")  # wherever it's kept in sync and no email took it along
 
 
 def delete(ctx, cb):

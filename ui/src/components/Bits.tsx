@@ -20,7 +20,7 @@ export const TagList = ({ tags, onPick }: { tags: string[]; onPick?: (t: string)
 
 export const Status = ({ s }: { s: string }) => <span className={`pill ${pill(s)}`}>{words(s)}</span>;
 
-/** Customer stage > Objective > Lifecycle journey, the program and the journey: chosen from the taxonomy, or typed in new. */
+/** Customer stage > Objective > Lifecycle journey, the program, the journey and the campaign id: chosen from the taxonomy, or typed in new. */
 export function FilingFields({ value, onChange }: { value: Filing; onChange: (p: Partial<Filing>) => void }) {
   const { me } = useMe();
   return (
@@ -28,7 +28,7 @@ export function FilingFields({ value, onChange }: { value: Filing; onChange: (p:
       {me.filing.map((f) => (
         <label className="field" key={f.field}><span>{f.label}</span>
           <input list={`tax-${f.list}`} value={value[f.field] || ''} onChange={(e) => onChange({ [f.field]: e.target.value } as Partial<Filing>)}
-            placeholder={f.field === 'journey' ? 'The journey this belongs to' : 'Not filed'} />
+            placeholder={f.field === 'journey' ? 'The journey this belongs to' : f.field === 'campaign_id' ? 'The campaign it runs in' : 'Not filed'} />
           <datalist id={`tax-${f.list}`}>{(me.taxonomy[f.list] || []).map((v) => <option key={v} value={v} />)}</datalist>
         </label>))}
     </div>

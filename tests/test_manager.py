@@ -146,9 +146,11 @@ class Deliveries(Base):
         m = self.email()
         braze = self.dest("braze", key="", rest_endpoint="https://rest.iad-01.braze.com")
         self.assertFalse(braze["live"])
-        d = self.send("email", m["id"], braze["id"])[0]
-        self.assertEqual((d["status"], self.net.calls), ("dry_run", []))
+        out = self.send("email", m["id"], braze["id"])
+        d = out[-1]
+        self.assertEqual(([x["asset_type"] for x in out], d["status"], self.net.calls), (["content_block"] * 3 + ["email"], "dry_run", []))
         self.assertEqual(d["requests"][0]["url"], "https://rest.iad-01.braze.com/templates/email/create")
+        self.assertEqual(len(self.send("email", m["id"], braze["id"])), 1)  # the blocks are as they were: only the email again
         got = self.call("GET", f"/api/messages/{m['id']}")
         self.assertEqual([(s["status"], s["current"]) for s in got["sent_to"]], [("dry_run", True)])
 
@@ -157,27 +159,32 @@ class Deliveries(Base):
         braze = self.dest("braze", rest_endpoint="https://rest.iad-01.braze.com")
         self.assertEqual((braze["live"], braze["api_key"]), (True, {"set": True, "last4": "abcd"}))
         self.assertNotIn("key-1234567890abcd", json.dumps(self.call("GET", "/api/destinations")))  # the key never comes back
-        d = self.send("email", m["id"], braze["id"])[0]
+        d = self.send("email", m["id"], braze["id"])[-1]
         first = self.net.calls[-1]
+        self.assertEqual([c["url"].rsplit("/", 2)[1] for c in self.net.calls], ["content_blocks"] * 3 + ["email"])  # its blocks first, then the template
         self.assertEqual((d["status"], first["url"], first["headers"]["Authorization"]), ("sent", "https://rest.iad-01.braze.com/templates/email/create", "Bearer key-1234567890abcd"))
         self.assertEqual((first["body"]["template_name"], first["body"]["subject"], first["body"]["tags"]), ("Welcome", "Welcome to Twin", ["welcome"]))
         self.assertIn("Unsubscribe", first["body"]["body"])
+        self.assertEqual(first["body"]["body"].count("{{content_blocks.${"), 3)  # built out of its three blocks, not their HTML
+        self.assertNotIn("Get started", first["body"]["body"])
         tpl = d["remote"]["email_template_id"]
         # changed here since: that destination is out of date, and the home page says so
         self.call("PATCH", f"/api/messages/{m['id']}", {"subject": "Welcome aboard"})
         stale = self.call("GET", "/api/overview")["out_of_date"]
         self.assertEqual([(s["asset_id"], s["version"], s["asset_version"]) for s in stale], [(m["id"], 1, 2)])
-        d2 = self.send("email", m["id"], braze["id"])[0]
+        n = len(self.net.calls)
+        d2 = self.send("email", m["id"], braze["id"])[-1]
         again = self.net.calls[-1]
+        self.assertEqual(len(self.net.calls), n + 1)  # the blocks haven't changed: only the template goes
         self.assertEqual((again["url"].rsplit("/", 1)[1], again["body"]["email_template_id"], again["body"]["subject"]), ("update", tpl, "Welcome aboard"))
         self.assertEqual((d2["remote"]["email_template_id"], self.call("GET", "/api/overview")["out_of_date"]), (tpl, []))
         # a brand is its own copy there; a template Braze no longer has is made again
         brand = self.call("POST", "/api/kit/brand", {"name": "Northwind"})
-        d3 = self.send("email", m["id"], braze["id"], brand=brand["id"])[0]
+        d3 = self.send("email", m["id"], braze["id"], brand=brand["id"])[-1]
         self.assertEqual((self.net.calls[-1]["url"].rsplit("/", 1)[1], self.net.calls[-1]["body"]["template_name"]), ("create", "Welcome [Northwind]"))
         self.assertNotEqual(d3["remote"]["email_template_id"], tpl)
         self.net.fail = "/update"
-        d4 = self.send("email", m["id"], braze["id"])[0]
+        d4 = self.send("email", m["id"], braze["id"])[-1]
         self.assertEqual((d4["status"], self.net.calls[-1]["url"].rsplit("/", 1)[1]), ("sent", "create"))
         self.assertIn("made again", d4["detail"])
         self.assertEqual(len(self.call("GET", "/api/deliveries", query={"asset_id": m["id"]})["deliveries"]), 4)
@@ -186,7 +193,7 @@ class Deliveries(Base):
         cta = self.call("POST", "/api/content-blocks", {"name": "CTA: Join", "tags": "cta", "block": {"type": "button", "text": "Join", "url": "https://www.twinhealth.com/join"}})
         m = self.email(tags="Welcome", stage="Member Acquisition", objective="Registration", lifecycle="New leads", program="T2D", journey="T2D New leads",
                        blocks=[{"type": "heading", "text": "Hello"}, {**cta["block"], "content_block_id": cta["content_block_id"]}, {"type": "divider"}])
-        braze = self.dest("braze", rest_endpoint="https://rest.iad-01.braze.com")
+        braze = self.dest("braze", rest_endpoint="https://rest.iad-01.braze.com", link_blocks=False)  # each email as whole HTML
         filed = ["Member Acquisition", "Registration", "New leads", "T2D", "T2D New leads"]
         pre = self.call("GET", "/api/deliveries/preview", query={"asset_type": "email", "asset_id": m["id"]})
         self.assertEqual((pre["tagging"], pre["blocks"]), (["welcome"] + filed, {"named": 1, "all": 4}))  # all: the subject line, the preheader, the heading and the button
@@ -194,8 +201,9 @@ class Deliveries(Base):
         out = self.send_with(m["id"], braze["id"], blocks="named")
         self.assertEqual([(d["asset_type"], d["status"], d["tags_sent"]) for d in out], [("content_block", "sent", ["cta"] + filed), ("email", "sent", ["welcome"] + filed)])
         block, email = self.net.calls[-2]["body"], self.net.calls[-1]["body"]
-        self.assertEqual((block["name"], block["tags"], email["tags"]), ("CTA_Join", ["cta"] + filed, ["welcome"] + filed))
-        self.assertIn("Member Acquisition > Registration > New leads. T2D. Journey: T2D New leads", block["description"])
+        self.assertEqual((block["name"], block["tags"], email["tags"]), (f"CTA_Join_{cta['content_block_id'][-6:]}", ["cta"] + filed, ["welcome"] + filed))
+        self.assertIn(f"In {m['id']}", block["description"])
+        self.assertIn("Join</a>", email["body"])  # whole HTML: the button itself, not a pointer to it
         self.assertEqual(out[0]["sent_with"], m["id"])
         self.assertEqual(len(self.send_with(m["id"], braze["id"], blocks="all")), 5)
         # a tag Braze doesn't have: it goes without tags, and says which to add
@@ -209,6 +217,59 @@ class Deliveries(Base):
         self.assertEqual(self.send("email", m["id"], braze["id"])[0]["tags_sent"], ["welcome"])
         self.call("PATCH", f"/api/destinations/{braze['id']}", {"settings": {"send_tags": False}})
         self.assertEqual((self.send("email", m["id"], braze["id"])[0]["tags_sent"], "tags" in self.net.calls[-1]["body"]), ([], False))
+
+    def test_braze_emails_are_built_out_of_content_blocks_and_kept_in_sync(self):
+        cta = self.call("POST", "/api/content-blocks", {"name": "CTA: Join", "tags": "cta", "block": {"type": "button", "text": "Join", "url": "https://www.twinhealth.com/join"}})
+        linked = {**cta["block"], "content_block_id": cta["content_block_id"]}
+        a = self.email(name="A", subject="A", campaign_id="CMP-001", link_tracking={"enabled": True}, blocks=[{"type": "heading", "text": "One"}, linked])
+        b = self.email(name="B", subject="B", campaign_id="CMP-002", link_tracking={"enabled": True}, blocks=[{"type": "heading", "text": "Two"}, linked, {"type": "divider"}])
+        braze = self.dest("braze", rest_endpoint="https://rest.iad-01.braze.com")
+        name = f"CTA_Join_{cta['content_block_id'][-6:]}"
+        out = self.send("email", a["id"], braze["id"])
+        self.assertEqual([(d["asset_type"], d["status"]) for d in out], [("content_block", "sent"), ("content_block", "sent"), ("email", "sent")])
+        block, tpl = self.net.calls[-2]["body"], self.net.calls[-1]["body"]
+        # the block: one row, its link ending with whichever email's tags; found under both emails' campaign ids
+        self.assertEqual((block["name"], block["content"][:3], block["tags"]), (name, "<tr", ["cta", "CMP-001", "CMP-002"]))
+        self.assertIn('href="https://www.twinhealth.com/join?{{tam_utm}}"', block["content"])
+        self.assertIn("In CMP-001, CMP-002", block["description"])
+        # the template: points at its blocks, and sets this email's own tags for their links
+        self.assertIn("{{content_blocks.${%s}}}" % name, tpl["body"])
+        self.assertNotIn(">Join</a>", tpl["body"])
+        self.assertIn('{%% assign tam_utm = "utm_source=email&amp;utm_medium=email&amp;utm_campaign=CMP-001&amp;utm_content=%s&amp;utm_id=CMP-001" %%}' % a["id"], tpl["body"])
+        self.assertEqual((tpl["tags"], "Built out of 2 Content Blocks." in out[-1]["detail"]), (["CMP-001"], True))
+        # the second email: the shared block is in Braze already, so only its own heading and its template go
+        del self.net.calls[:]
+        self.assertEqual([d["asset_name"] for d in self.send("email", b["id"], braze["id"])], ["Heading: Two", "B"])
+        self.assertIn("utm_campaign=CMP-002", self.net.calls[-1]["body"]["body"])
+        self.assertIn("<hr", self.net.calls[-1]["body"]["body"])  # a divider isn't a Content Block: it stays in the template
+        # the pipeline: both approved; the block changes once here, and Braze gets the block and both templates by itself
+        for m in (a, b):
+            self.call("PATCH", f"/api/messages/{m['id']}", {"status": "approved"})
+        del self.net.calls[:]
+        self.call("PATCH", f"/api/content-blocks/{cta['content_block_id']}", {"block": {"type": "button", "text": "Join today", "url": "https://www.twinhealth.com/join"}})
+        self.assertEqual([c["url"].replace("https://rest.iad-01.braze.com", "") for c in self.net.calls], ["/content_blocks/update", "/templates/email/update", "/templates/email/update"])
+        self.assertEqual((self.net.calls[0]["body"]["name"], "Join today" in self.net.calls[0]["body"]["content"]), (name, True))  # the same name: the templates still find it
+        self.assertEqual(self.call("GET", "/api/overview")["out_of_date"], [])
+        rows = self.call("GET", "/api/deliveries", query={"asset_id": a["id"]})["deliveries"]
+        self.assertEqual((rows[0]["note"], rows[0]["asset_version"]), ("Pipeline: Its content block changed", 2))
+        # an approved email edited: it goes again; a draft doesn't, until Sync now
+        del self.net.calls[:]
+        self.call("PATCH", f"/api/messages/{a['id']}", {"subject": "A, again"})
+        self.assertEqual([c["body"].get("subject") for c in self.net.calls], ["A, again"])
+        self.call("PATCH", f"/api/messages/{b['id']}", {"status": "draft"})
+        self.call("PATCH", f"/api/messages/{b['id']}", {"subject": "B, again"})
+        self.assertEqual((len(self.net.calls), len(self.call("GET", "/api/overview")["out_of_date"])), (1, 1))
+        got = self.call("POST", f"/api/destinations/{braze['id']}/sync")
+        self.assertEqual(([(d["asset_name"], d["status"]) for d in got["deliveries"]], got["left"], self.net.calls[-1]["body"]["subject"]), ([("B", "sent")], 0, "B, again"))
+        # with the setting on, an email goes the moment it's approved; with the pipeline off, nothing goes by itself
+        self.call("PATCH", f"/api/destinations/{braze['id']}", {"settings": {"auto_approved": True}})
+        c = self.email(name="C", subject="C", blocks=[linked])
+        del self.net.calls[:]
+        self.call("PATCH", f"/api/messages/{c['id']}", {"status": "approved"})
+        self.assertEqual([x["url"].rsplit("/", 1)[1] for x in self.net.calls], ["create"])  # its one block is there already
+        self.call("PATCH", f"/api/destinations/{braze['id']}", {"settings": {"auto_sync": False, "auto_approved": False}})
+        self.call("PATCH", f"/api/messages/{c['id']}", {"subject": "C, again"})
+        self.assertEqual(len(self.net.calls), 1)
 
     def send_with(self, mid, *dest_ids, **more):
         return self.call("POST", "/api/deliveries", {"asset_type": "email", "asset_id": mid, "destination_ids": list(dest_ids), **more})["deliveries"]
@@ -260,7 +321,7 @@ class Deliveries(Base):
         braze = self.dest("braze", rest_endpoint="https://rest.iad-01.braze.com", send_tags=True)
         d = self.send("content_block", cb["content_block_id"], braze["id"])[0]
         body = self.net.calls[-1]["body"]
-        self.assertEqual((d["status"], body["name"], body["state"]), ("sent", "CTA_Join_now", "active"))
+        self.assertEqual((d["status"], body["name"], body["state"]), ("sent", f"CTA_Join_now_{cb['content_block_id'][-6:]}", "active"))
         self.assertIn("https://www.twinhealth.com/join", body["content"])
         from tam import images
         aid = images.add(self.ctx, "Hero", demo.hero((79, 70, 229), (165, 180, 252), 60, 30), tags=["Hero", "t2d"])

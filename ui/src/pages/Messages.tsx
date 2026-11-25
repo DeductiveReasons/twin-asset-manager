@@ -7,8 +7,8 @@ import Modal, { CancelButton } from '../components/Modal';
 
 type Overview = { emails: number; direct_mail: number; ads: number; approved: number; in_review: number; images: number; content_blocks: number; destinations: number; deliveries: number;
   out_of_date: { asset_type: string; asset_id: string; asset_name: string; asset_version: number; destination_name: string; brand_name: string; version: number }[] };
-type Filters = { search: string; channel: string; status: string; stage: string; objective: string; lifecycle: string; program: string; journey: string; tag: string };
-const NONE: Filters = { search: '', channel: '', status: '', stage: '', objective: '', lifecycle: '', program: '', journey: '', tag: '' };
+type Filters = { search: string; channel: string; status: string; stage: string; objective: string; lifecycle: string; program: string; journey: string; campaign_id: string; tag: string };
+const NONE: Filters = { search: '', channel: '', status: '', stage: '', objective: '', lifecycle: '', program: '', journey: '', campaign_id: '', tag: '' };
 
 export default function Messages() {
   const toast = useToast();
@@ -66,7 +66,7 @@ export default function Messages() {
               <div className="row"><span className="tag accent">{m.channel === 'direct_mail' ? (m.mail_type === 'letter' ? 'Letter' : `Postcard ${m.size}`) : m.channel === 'ad' ? `Ad · ${(m.platform_name || '').split(' (')[0]}` : 'Email'}</span><Status s={m.status} /><span className="small muted">v{m.version}</span><span className="grow" /><Id id={m.id} /></div>
               {m.channel === 'ad' && m.thumb && <img src={m.thumb} alt="" className="ad-thumb" loading="lazy" />}
               <div><b>{m.name}</b>{m.channel === 'ad' && <div className="small muted"><span className="subj" style={{ color: 'var(--ink)' }}>{m.headline || 'No headline'}</span> · {m.image_count} image{m.image_count === 1 ? '' : 's'}</div>}{m.channel === 'email' && <div className="small muted"><span className="subj" style={{ color: 'var(--ink)' }}>{m.subject || 'No subject'}</span>{m.preheader ? ` — ${m.preheader}` : ''}</div>}</div>
-              <div className="small muted">{filingLine(m) || 'Not filed'}{m.program ? ` · ${m.program}` : ''}{m.journey ? <><br />Journey: {m.journey}</> : ''}</div>
+              <div className="small muted">{filingLine(m) || 'Not filed'}{m.program ? ` · ${m.program}` : ''}{m.journey ? <><br />Journey: {m.journey}</> : ''}{m.campaign_id ? <><br />Campaign <code>{m.campaign_id}</code></> : ''}</div>
               <div><TagList tags={m.tags} onPick={(t) => set({ tag: t })} /></div>
               <div className="foot"><SentChips sent={m.sent_to} /><span className="grow" /><span className="small muted">{ago(m.updated_at)}</span></div>
             </a>))}
@@ -81,7 +81,7 @@ export default function Messages() {
                 <td className="small">{channelName(m.channel)}{m.channel === 'direct_mail' ? ` · ${m.mail_type === 'letter' ? 'letter' : m.size}` : m.channel === 'ad' ? ` · ${(m.platform_name || '').split(' (')[0]}` : ''}</td>
                 <td><Status s={m.status} /> <span className="small muted">v{m.version}</span></td>
                 <td className="small">{filingLine(m) || <span className="muted">Not filed</span>}{m.program && <div className="muted">{m.program}</div>}</td>
-                <td className="small">{m.journey}</td><td><TagList tags={m.tags} onPick={(t) => set({ tag: t })} /></td>
+                <td className="small">{m.journey}{m.campaign_id && <div><code>{m.campaign_id}</code></div>}</td><td><TagList tags={m.tags} onPick={(t) => set({ tag: t })} /></td>
                 <td><SentChips sent={m.sent_to} /></td><td className="small muted">{ago(m.updated_at)}<div>{m.updated_by}</div></td>
               </tr>))}
             </tbody>

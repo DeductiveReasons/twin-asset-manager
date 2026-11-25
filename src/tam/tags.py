@@ -1,8 +1,9 @@
 """Tagging: how every asset is filed and found.
 
 Two things, as in the Marketing Engine:
-- Filing (emails and mail pieces): Customer stage > Objective > Lifecycle journey, plus the program and the journey
-  the message belongs to. The lists to choose from are the taxonomy (SETTINGS / taxonomy), changed on the Tags page.
+- Filing (emails, mail pieces and ads): Customer stage > Objective > Lifecycle journey, plus the program, the journey
+  the message belongs to and its campaign id (the campaign it runs in: the default utm_campaign and utm_id of its
+  links, and a tag wherever it's sent). The lists to choose from are the taxonomy (SETTINGS / taxonomy), changed on the Tags page.
 - Tags: free words on anything (images, content blocks, emails, mail pieces, brands), lower case, at most 20 each.
 
 index() adds both up across every kind of asset, so the Tags page shows each tag and filing value with how many
@@ -13,10 +14,10 @@ STAGES = ["Member Acquisition", "Enrollment", "Member"]
 OBJECTIVES = ["Registration", "Meeting sign-up", "Enrollment", "First visit", "Engagement", "Retention"]
 LIFECYCLES = ["New leads", "Aged leads", "Lost leads"]
 PROGRAMS = ["T2D", "PreD", "HW"]
-DEFAULT_TAXONOMY = {"stages": STAGES, "objectives": OBJECTIVES, "lifecycles": LIFECYCLES, "programs": PROGRAMS, "journeys": []}
+DEFAULT_TAXONOMY = {"stages": STAGES, "objectives": OBJECTIVES, "lifecycles": LIFECYCLES, "programs": PROGRAMS, "journeys": [], "campaigns": []}
 # a message's filing field -> the taxonomy list it's chosen from, and what the page calls it
 FILING = {"stage": ("stages", "Customer stage"), "objective": ("objectives", "Objective"), "lifecycle": ("lifecycles", "Lifecycle journey"),
-          "program": ("programs", "Program"), "journey": ("journeys", "Journey")}
+          "program": ("programs", "Program"), "journey": ("journeys", "Journey"), "campaign_id": ("campaigns", "Campaign id")}
 
 
 def get_taxonomy(ctx):

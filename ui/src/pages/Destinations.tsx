@@ -1,7 +1,7 @@
 // The downstream tools and partners assets are sent to: add one, give it its key (typed in, never shown again), test
 // it. Without a key a destination is a dry run: sending to it writes the request out instead.
 import { useEffect, useState } from 'react';
-import { ago, api, Destination, DestKind } from '../api';
+import { ago, api, Delivery, Destination, DestKind } from '../api';
 import { useMe, useToast } from '../main';
 import { isChanged } from '../guard';
 import { Id } from '../components/Bits';
@@ -13,8 +13,24 @@ export default function Destinations() {
   const [data, setData] = useState<{ destinations: Destination[]; kinds: DestKind[] } | null>(null);
   const [editing, setEditing] = useState<Destination | DestKind | null>(null);
   const [adding, setAdding] = useState(false);
-  const load = () => api<{ destinations: Destination[]; kinds: DestKind[] }>('GET', '/api/destinations').then(setData).catch((e) => toast(e.message, true));
+  const [stale, setStale] = useState<Record<string, number>>({});
+  const [syncing, setSyncing] = useState('');
+  const load = () => {
+    api<{ destinations: Destination[]; kinds: DestKind[] }>('GET', '/api/destinations').then(setData).catch((e) => toast(e.message, true));
+    api<{ out_of_date: { destination_id: string }[] }>('GET', '/api/overview').then((r) => {
+      const n: Record<string, number> = {}; r.out_of_date.forEach((o) => { n[o.destination_id] = (n[o.destination_id] || 0) + 1; }); setStale(n);
+    }).catch(() => {});
+  };
   useEffect(() => { load(); }, []);
+  const sync = async (d: Destination) => {
+    setSyncing(d.id);
+    try {
+      const r = await api<{ deliveries: Delivery[]; left: number }>('POST', `/api/destinations/${d.id}/sync`);
+      const bad = r.deliveries.filter((x) => x.status === 'failed').length;
+      toast(`${r.deliveries.length - bad} sent to ${d.name}${bad ? `, ${bad} failed` : ''}${r.left ? `; ${r.left} more to go: press it again` : ''}`, !!bad);
+      load();
+    } catch (e: any) { toast(e.message, true); } finally { setSyncing(''); }
+  };
   const names = Object.fromEntries(me.asset_types.map((t) => [t.type, t.name]));
   return (
     <div className="stack">
@@ -31,6 +47,10 @@ export default function Destinations() {
               <div className="small muted">{d.about}</div>
               {d.endpoint && <div className="small mono" style={{ wordBreak: 'break-all' }}>{d.endpoint}</div>}
               <div>{d.accepts.map((t) => <span key={t} className="tag">{names[t] || t}</span>)}</div>
+              {d.kind === 'braze' && <div className="small"><b>Pipeline</b> {d.settings.auto_sync !== false ? 'on: what Braze has is sent again when it changes here' : 'off: nothing goes by itself'}
+                {d.settings.auto_approved ? ', and emails go when they\'re approved' : ''}. {d.settings.link_blocks !== false ? 'Emails are built out of Content Blocks.' : 'Emails go as whole HTML.'}</div>}
+              {stale[d.id] > 0 && <div className="row small" onClick={(e) => e.stopPropagation()}><span className="pill paused">{stale[d.id]} out of date</span>
+                <button className="btn sm" disabled={syncing === d.id} onClick={() => sync(d)}>{syncing === d.id ? 'Sending…' : 'Sync now'}</button></div>}
               {d.notes && <div className="small">{d.notes}</div>}
               <div className="small muted" style={{ marginTop: 'auto' }}>Changed {ago(d.updated_at)} · <a href="#/deliveries" onClick={(e) => e.stopPropagation()}>its deliveries →</a></div>
             </div>))}

@@ -214,6 +214,11 @@ def dest_test(ctx, req, did):
     return destinations.test(ctx, did)
 
 
+@route("POST", "/api/destinations/{did}/sync")
+def dest_sync(ctx, req, did):
+    return delivery.sync_all(ctx, did)
+
+
 @route("GET", "/api/deliveries")
 def dlv_list(ctx, req):
     return {"deliveries": delivery.list_deliveries(ctx, req["query"])}

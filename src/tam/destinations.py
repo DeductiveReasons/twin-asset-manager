@@ -48,7 +48,10 @@ KINDS = {
               "about": "Emails become Braze email templates and content blocks become Braze Content Blocks, updated in place when sent again.",
               "fields": [("rest_endpoint", "endpoint", "REST endpoint", "https://rest.iad-01.braze.com"),
                          ("send_tags", "bool", "Send the asset's tags as Braze tags", True),
-                         ("tag_filing", "bool", "Send its filing as Braze tags too: customer stage, objective, lifecycle journey, program and journey", True)]},
+                         ("tag_filing", "bool", "Send its filing as Braze tags too: customer stage, objective, lifecycle journey, program, journey and campaign id", True),
+                         ("link_blocks", "bool", "Build each email in Braze out of Content Blocks: its blocks go to Braze first and the template points at them, so a block changed once changes every email that uses it", True),
+                         ("auto_sync", "bool", "Pipeline: when an approved email or a content block that Braze has changes here, send it again by itself", True),
+                         ("auto_approved", "bool", "Pipeline: send an email to Braze as soon as it's approved", False)]},
     "lob": {"name": "Lob", "accepts": ("direct_mail",), "key": True,
             "about": "A mail piece's front and back (or a letter) become Lob HTML templates, a new published version each time it's sent again.",
             "fields": []},
@@ -139,6 +142,14 @@ def _settings(kind, given, current=None):
     for k, (_, default) in known.items():
         out.setdefault(k, default if not isinstance(default, str) or not default.startswith("https://") else "")
     return out
+
+
+def setting(d, key):
+    """A destination's setting, or its kind's default when it was made before the setting existed."""
+    s = d.get("settings") or {}
+    if key in s:
+        return s[key]
+    return next((default for k, _, _, default in KINDS[d["kind"]]["fields"] if k == key), None)
 
 
 def endpoint_of(d):

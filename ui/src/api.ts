@@ -45,7 +45,7 @@ export type LinkTracking = Utm & { enabled: boolean };
 export type SentTo = { destination_id: string; destination_name: string; kind: string; brand_id: string; brand_name: string; version: number; at: string; by: string;
   status: string; remote: Record<string, string>; link: string; current: boolean; tags_sent?: string[]; tags_dropped?: string[] };
 export type Check = { level: 'stop' | 'warn'; text: string };
-export type Filing = { stage: string; objective: string; lifecycle: string; program: string; journey: string };
+export type Filing = { stage: string; objective: string; lifecycle: string; program: string; journey: string; campaign_id: string };
 export type AdImage = { asset_id: string; placement: string };
 export type Message = Filing & { id: string; channel: 'email' | 'direct_mail' | 'ad'; name: string; description: string; status: string; version: number; tags: string[];
   created_at: string; created_by: string; updated_at: string; updated_by: string; sent_to: SentTo[]; checks?: Check[]; tracking?: Record<string, string> | null;

@@ -69,8 +69,9 @@ def slug(s):
 # --- tracking ------------------------------------------------------------------------------------------------------
 def utm_params(m):
     """The UTM tags a message's links (an email) or its QR code's landing page (a mail piece) get: its own settings,
-    else the defaults (source and medium by channel, the campaign from its journey, the content its message id). None
-    for an email with link tracking off. Only tags: never anything about a person."""
+    else the defaults (source and medium by channel, the campaign its campaign id or else its journey, the content
+    its message id), and utm_id when it has a campaign id. None for an email with link tracking off. Only tags: never
+    anything about a person."""
     if is_mail(m):
         u, source, medium = m.get("utm") or {}, "direct_mail", "print"
     elif is_ad(m):
@@ -83,7 +84,8 @@ def utm_params(m):
         source, medium = "email", "email"
     mid = m.get("sk") or m.get("id") or "msg_new"
     out = {"utm_source": u.get("source") or source, "utm_medium": u.get("medium") or medium,
-           "utm_campaign": u.get("campaign") or slug(m.get("journey")) or mid, "utm_content": u.get("content") or mid, "utm_term": u.get("term") or ""}
+           "utm_campaign": u.get("campaign") or str(m.get("campaign_id") or "").strip() or slug(m.get("journey")) or mid, "utm_content": u.get("content") or mid,
+           "utm_term": u.get("term") or "", "utm_id": str(m.get("campaign_id") or "").strip()}
     return {k: v for k, v in out.items() if v}
 
 
@@ -281,6 +283,10 @@ def update(ctx, mid, body):
             blockslib.prune(ctx)
     elif meta:
         ctx.repo.update("MSG", mid, {**meta, "updated_at": iso(ctx.clock()), "updated_by": ctx.user})
+    now = ctx.repo.get("MSG", mid)
+    if now.get("status") == "approved" and (changed or m.get("status") != "approved"):
+        from .delivery import pipeline
+        pipeline(ctx, mid, "Edited" if m.get("status") == "approved" else "Approved")
     return get(ctx, mid)
 
 
@@ -543,7 +549,8 @@ def preview(ctx, body):
     body = body if isinstance(body, dict) else {}
     brand = kitlib.brand(ctx, body.get("brand_id"))
     saved = ctx.repo.get("MSG", str(body.get("id"))) if body.get("id") else None
-    base = {"sk": (saved or {}).get("sk") or "msg_new", "version": (saved or {}).get("version") or 1, "journey": body.get("journey", (saved or {}).get("journey"))}
+    base = {"sk": (saved or {}).get("sk") or "msg_new", "version": (saved or {}).get("version") or 1, "journey": body.get("journey", (saved or {}).get("journey")),
+            "campaign_id": body.get("campaign_id", (saved or {}).get("campaign_id"))}
     if (body.get("channel") or (saved or {}).get("channel")) == "ad":
         imgs = [i for i in body.get("images") or [] if isinstance(i, dict) and ctx.repo.get("ASSET", str(i.get("asset_id") or ""))]
         m = {**base, "channel": "ad", **{k: body.get(k) for k in AD_CONTENT}, "images": imgs}

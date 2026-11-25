@@ -25,7 +25,7 @@ type Draft = Filing & {
 };
 const toDraft = (m: Message): Draft => ({
   name: m.name, description: m.description || '', status: m.status, tags: (m.tags || []).join(', '),
-  stage: m.stage || '', objective: m.objective || '', lifecycle: m.lifecycle || '', program: m.program || '', journey: m.journey || '',
+  stage: m.stage || '', objective: m.objective || '', lifecycle: m.lifecycle || '', program: m.program || '', journey: m.journey || '', campaign_id: m.campaign_id || '',
   subject: m.subject || '', preheader: m.preheader || '', blocks: Array.isArray(m.blocks) ? m.blocks : [], footer: m.footer || '', html_override: m.html_override || '',
   header_id: m.header_id || '', footer_id: m.footer_id || '', link_tracking: { enabled: false, ...NO_UTM, ...(m.link_tracking || {}) },
   mail_type: m.mail_type || 'postcard', size: m.size || '6x9', front_html: m.front_html || '', back_html: m.back_html || '', html: m.html || '',
@@ -56,7 +56,7 @@ export default function MessageView({ id, tab: initial }: { id: string; tab?: st
   const save = async (): Promise<boolean> => {
     if (!d || !m) return false;
     setSaving(true);
-    const meta = { name: d.name, description: d.description, status: d.status, tags: d.tags, stage: d.stage, objective: d.objective, lifecycle: d.lifecycle, program: d.program, journey: d.journey };
+    const meta = { name: d.name, description: d.description, status: d.status, tags: d.tags, stage: d.stage, objective: d.objective, lifecycle: d.lifecycle, program: d.program, journey: d.journey, campaign_id: d.campaign_id };
     const body = ad
       ? { ...meta, platform: d.platform, headline: d.headline, primary_text: d.primary_text, link_description: d.link_description, cta: d.cta, images: d.images, landing_url: d.landing_url, utm: d.utm }
       : mail
@@ -122,7 +122,7 @@ function EmailContent({ id, d, set, brand, setBrand }: { id: string; d: Draft; s
   const [libEdit, setLibEdit] = useState<{ i: number; x: LibraryBlock } | null>(null);
   const kept = useRef(d.html_override);  // the custom HTML, while the blocks are showing
   const content = useMemo(() => ({ subject: d.subject, preheader: d.preheader, blocks: d.blocks, footer: d.footer, html_override: d.html_override, header_id: d.header_id, footer_id: d.footer_id,
-    link_tracking: d.link_tracking, journey: d.journey }), [d]);
+    link_tracking: d.link_tracking, journey: d.journey, campaign_id: d.campaign_id }), [d]);
   useEffect(() => {
     const t = setTimeout(() => api<{ html: string }>('POST', '/api/preview', { ...content, channel: 'email', id, brand_id: brand }).then((r) => setHtml(r.html)).catch(() => {}), 300);
     return () => clearTimeout(t);
@@ -240,7 +240,7 @@ function EmailContent({ id, d, set, brand, setBrand }: { id: string; d: Draft; s
 // --- an ad ---------------------------------------------------------------------------------------------------------------
 function useAdPreview(id: string, d: Draft, brand: string, on = true) {
   const [p, setP] = useState<{ html: string; tracking_url: string; params: Record<string, string> } | null>(null);
-  const body = { channel: 'ad', id, brand_id: brand, journey: d.journey, platform: d.platform, headline: d.headline, primary_text: d.primary_text, link_description: d.link_description, cta: d.cta,
+  const body = { channel: 'ad', id, brand_id: brand, journey: d.journey, campaign_id: d.campaign_id, platform: d.platform, headline: d.headline, primary_text: d.primary_text, link_description: d.link_description, cta: d.cta,
     landing_url: d.landing_url, utm: d.utm, images: d.images };
   const key = JSON.stringify(body);
   useEffect(() => {
@@ -315,7 +315,7 @@ function AdContent({ id, d, set, brand, setBrand }: { id: string; d: Draft; set:
 // --- a mail piece ------------------------------------------------------------------------------------------------------
 function useMailPreview(id: string, d: Draft, brand: string, on = true) {
   const [p, setP] = useState<MailPreview | null>(null);
-  const body = { channel: 'direct_mail', id, brand_id: brand, journey: d.journey, mail_type: d.mail_type, size: d.size, front_html: d.front_html, back_html: d.back_html, html: d.html,
+  const body = { channel: 'direct_mail', id, brand_id: brand, journey: d.journey, campaign_id: d.campaign_id, mail_type: d.mail_type, size: d.size, front_html: d.front_html, back_html: d.back_html, html: d.html,
     template_id: d.template_id, back_template_id: d.back_template_id, landing_url: d.landing_url, utm: d.utm, creative: d.creative };
   const key = JSON.stringify(body);
   useEffect(() => {
@@ -431,12 +431,13 @@ function FilingTab({ m, d, set, brand }: { m: Message; d: Draft; set: (p: Partia
   const slug = d.journey.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
   const on = mail || d.link_tracking.enabled;
   const params: Record<string, string> = on ? Object.fromEntries(Object.entries({ utm_source: u.source || src, utm_medium: u.medium || med,
-    utm_campaign: u.campaign || slug || m.id, utm_content: u.content || m.id, utm_term: u.term }).filter(([, v]) => v)) : {};
+    utm_campaign: u.campaign || d.campaign_id.trim() || slug || m.id, utm_content: u.content || m.id, utm_term: u.term, utm_id: d.campaign_id.trim() }).filter(([, v]) => v)) : {};
   return (
     <div className="grid2" style={{ alignItems: 'start' }}>
       <div className="panel pad stack">
         <h3>Filing</h3>
-        <div className="small muted">How it's found: Customer stage › Objective › Lifecycle journey, the program, and the journey it belongs to. A name that isn't in the lists yet is added to them.</div>
+        <div className="small muted">How it's found: Customer stage › Objective › Lifecycle journey, the program, the journey it belongs to and its campaign id. A name that isn't in the lists yet is added to them.
+          The campaign id goes wherever the message does: it's the default <code>utm_campaign</code> and <code>utm_id</code> of its links, and a tag on it and on each content block it's built from.</div>
         <FilingFields value={d} onChange={set} />
         <label className="field"><span>Tags</span><input value={d.tags} onChange={(e) => set({ tags: e.target.value })} placeholder="welcome, t2d, q1-campaign" />
           <div className="hint">Free words, separated by commas. They go along to destinations that take tags.</div></label>
@@ -455,11 +456,11 @@ function FilingTab({ m, d, set, brand }: { m: Message; d: Draft; set: (p: Partia
           <div className="grid3">
             <label className="field sub"><span>Source</span><input value={u.source} onChange={(e) => setU({ source: e.target.value })} placeholder={src} /></label>
             <label className="field sub"><span>Medium</span><input value={u.medium} onChange={(e) => setU({ medium: e.target.value })} placeholder={med} /></label>
-            <label className="field sub"><span>Campaign</span><input value={u.campaign} onChange={(e) => setU({ campaign: e.target.value })} placeholder={slug || m.id} /></label>
+            <label className="field sub"><span>Campaign</span><input value={u.campaign} onChange={(e) => setU({ campaign: e.target.value })} placeholder={d.campaign_id.trim() || slug || m.id} /></label>
             <label className="field sub"><span>Content</span><input value={u.content} onChange={(e) => setU({ content: e.target.value })} placeholder={m.id} /></label>
             <label className="field sub"><span>Term</span><input value={u.term} onChange={(e) => setU({ term: e.target.value })} placeholder="optional" /></label>
           </div>
-          <div className="hint">Empty fields use the default shown: the campaign is the journey, the content is the message id. {mail ? 'Tags only: nothing about who gets it.'
+          <div className="hint">Empty fields use the default shown: the campaign is the campaign id (or else the journey), the content is the message id. {mail ? 'Tags only: nothing about who gets it.'
             : 'Not added to mailto:, tel:, #anchors, links with Liquid in them (the unsubscribe link) or images; a utm_ tag already on a link is kept.'}</div>
           <table className="list"><tbody>{Object.entries(params).map(([k, v]) => <tr key={k}><td className="small muted">{k}</td><td><code className="wrap-code">{v}</code></td></tr>)}</tbody></table>
           {mail && p?.tracking_url && <div><div className="small bold">What the {ad ? 'ad' : 'QR code'} opens</div><code className="wrap-code">{p.tracking_url}</code></div>}
