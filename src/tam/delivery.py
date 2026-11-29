@@ -449,12 +449,13 @@ def _send_one(ctx, d, asset_type, asset_id, brand, linked=None):
 
 
 def _braze_call(ctx, d, path, body, what, remote, said):
-    """One Braze request, with the two things that can be put right here. A template or block Braze no longer has (an
-    update refused) is made again. Tags Braze doesn't have (it has no API to make one, and refuses the whole request)
-    are left off: the asset goes without them, and the delivery says which to add in Braze. Returns (Braze's answer,
-    the body that went, the tags left off)."""
+    """One Braze request, with the three things that can be put right here. A template or block Braze no longer has (an
+    update refused) is made again. A Content Block Braze has under this name already (made there by hand, or by a send
+    this record doesn't know of) is taken over: updated in place, so nothing is made twice. Tags Braze doesn't have
+    (it has no API to make one, and refuses the whole request) are left off: the asset goes without them, and the
+    delivery says which to add in Braze. Returns (Braze's answer, the body that went, the tags left off)."""
     dropped = []
-    for _ in range(3):
+    for _ in range(4):
         try:
             return dest.call(ctx, d, "POST", path, body), body, dropped
         except dest.Refused as err:
@@ -466,9 +467,29 @@ def _braze_call(ctx, d, path, body, what, remote, said):
                 body = {k: v for k, v in body.items() if k not in ("email_template_id", "content_block_id")}
                 said.append(f"Braze no longer had it ({str(err)[:80]}), so it was made again.")
                 remote.pop("email_template_id", None), remote.pop("content_block_id", None)
+            elif what == "block" and path.endswith("/create") and (there := _braze_block_named(ctx, d, body.get("name"))):
+                path, body = "/content_blocks/update", {"content_block_id": there, **body}
+                remote["content_block_id"] = there
+                said.append("Braze had a Content Block of this name already, so that one was updated.")
             else:
                 raise
     return dest.call(ctx, d, "POST", path, body), body, dropped
+
+
+def _braze_block_named(ctx, d, name):
+    """The id of the Content Block Braze has under this name, or None."""
+    for page in range(20):
+        try:
+            got = dest.call(ctx, d, "GET", f"/content_blocks/list?limit=1000&offset={page * 1000}")
+        except dest.Refused:
+            return None
+        rows = got.get("content_blocks") or []
+        for row in rows:
+            if row.get("name") == name:
+                return row.get("content_block_id")
+        if len(rows) < 1000:
+            return None
+    return None
 
 
 def _deliver_one(ctx, d, asset_type, asset_id, brand, note, along="", linked=None, fail=""):

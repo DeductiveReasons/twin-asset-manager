@@ -30,6 +30,7 @@ class Net:
 
     def __init__(self):
         self.calls, self.fail, self.braze_tags = [], None, None  # braze_tags: the tags Braze has (None: any)
+        self.braze_blocks = {}  # Content Blocks Braze has already, {name: id}
 
     def __call__(self, method, url, headers, body):
         self.calls.append({"method": method, "url": url, "headers": headers, "body": body})
@@ -41,7 +42,11 @@ class Net:
             return 200, {"images": {body["name"]: {"hash": f"hash{len(self.calls)}", "url": "https://scontent.example/x.png"}}}
         if url.endswith("/templates/email/create"):
             return 201, {"email_template_id": f"tpl_{len(self.calls)}", "message": "success"}
+        if "/content_blocks/list" in url:
+            return 200, {"content_blocks": [{"name": n, "content_block_id": i} for n, i in self.braze_blocks.items()]}
         if url.endswith("/content_blocks/create"):
+            if body["name"] in self.braze_blocks:
+                return 400, {"message": "Content Block name already exists"}
             return 201, {"content_block_id": f"bcb_{len(self.calls)}", "message": "success"}
         if "api.lob.com" in url and url.endswith("/templates"):
             return 200, {"id": f"tmpl_{len(self.calls)}"}
@@ -270,6 +275,16 @@ class Deliveries(Base):
         self.call("PATCH", f"/api/destinations/{braze['id']}", {"settings": {"auto_sync": False, "auto_approved": False}})
         self.call("PATCH", f"/api/messages/{c['id']}", {"subject": "C, again"})
         self.assertEqual(len(self.net.calls), 1)
+
+    def test_a_content_block_braze_already_has_is_taken_over(self):
+        cb = self.call("POST", "/api/content-blocks", {"name": "CTA: Join", "block": {"type": "button", "text": "Join", "url": "https://www.twinhealth.com/join"}})
+        braze = self.dest("braze", rest_endpoint="https://rest.iad-01.braze.com")
+        name = f"CTA_Join_{cb['content_block_id'][-6:]}"
+        self.net.braze_blocks[name] = "bcb_there"
+        d = self.send("content_block", cb["content_block_id"], braze["id"])[0]
+        self.assertEqual([c["url"].rsplit("/", 1)[1].split("?")[0] for c in self.net.calls], ["create", "list", "update"])
+        self.assertEqual((d["status"], d["remote"]["content_block_id"], self.net.calls[-1]["body"]["content_block_id"]), ("sent", "bcb_there", "bcb_there"))
+        self.assertIn("had a Content Block of this name already", d["detail"])
 
     def send_with(self, mid, *dest_ids, **more):
         return self.call("POST", "/api/deliveries", {"asset_type": "email", "asset_id": mid, "destination_ids": list(dest_ids), **more})["deliveries"]
