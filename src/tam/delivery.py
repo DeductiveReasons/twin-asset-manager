@@ -20,7 +20,9 @@ Content Block (a table row, named once and for good: its name and the end of its
 header and footer around {{content_blocks.${NAME}}} for each block, not the blocks' HTML. So a block changed here is
 changed once in Braze and every email there that uses it follows. A block is shared, but each email's links carry
 that email's own tags: the template begins {% assign tam_utm = "utm_source=...&utm_campaign=<its campaign id>&..." %}
-and every link in a block ends ?{{tam_utm}}, which Braze fills in as each email is sent. (An email's own ending on a
+and {% assign tam_utm_content = "<its message id>" %}, and every link in a block ends
+?{{tam_utm}}&utm_content={{tam_utm_content}}.<the block's id>, which Braze fills in as each email is sent: a click
+says which email and which block. (An email's own ending on a
 shared link, ?lid=..., doesn't carry over: the block's link is the library's.)
 
 The pipeline (pipeline, sync). With auto_sync, an approved email or a content block that a destination already has is
@@ -142,16 +144,20 @@ def email_blocks(ctx, m, which="all"):
 
 
 UTM_VAR = "tam_utm"  # the Liquid variable an email's template sets and its Content Blocks' links end with
+UTM_CONTENT_VAR = "tam_utm_content"  # and the email's utm_content, which each block's link adds its own id to
 
 
-def _utm_var(url):
-    """A link with the email's tags to come: https://x/y -> https://x/y?{{tam_utm}} (a link that isn't tagged, such as
-    mailto: or one with Liquid in it, is left as it is)."""
+def _utm_var(url, block_id=""):
+    """A link with the email's tags to come, and this block's id in its utm_content:
+    https://x/y -> https://x/y?{{tam_utm}}&utm_content={{tam_utm_content}}.cb_... Only when the email sets the tags
+    (link tracking off: the link is as it was). A link that isn't tagged, such as mailto: or one with Liquid in it,
+    is left as it is."""
     url = str(url or "")
     if not tracking.taggable(url):
         return url
     base, sep, frag = url.partition("#")
-    return f"{base}{'&' if '?' in base else '?'}{{{{{UTM_VAR}}}}}{sep}{frag}"
+    content = f"&utm_content={{{{{UTM_CONTENT_VAR}}}}}" + (f".{block_id}" if block_id else "")
+    return f"{base}{{% if {UTM_VAR} != blank %}}{'&' if '?' in base else '?'}{{{{{UTM_VAR}}}}}{content}{{% endif %}}{sep}{frag}"
 
 
 def _filled(b, brand):
@@ -168,7 +174,7 @@ def braze_block_html(ctx, rec, brand=None):
         return str(b.get("text") or "")
     f = blockslib.LINK_FIELD.get(b.get("type"))
     if f and b.get(f):
-        b[f] = _utm_var(b[f])
+        b[f] = _utm_var(b[f], rec.get("sk") or rec.get("id") or "")
     return render.row(b, images.asset_url(ctx), (brand or {}).get("brand_color") or None)
 
 
@@ -188,8 +194,11 @@ def braze_linked_html(ctx, m, brand, names):
             html = html.replace(row, "{{content_blocks.${%s}}}" % name)
             n += 1
     p = messages.utm_params(m)
-    value = "&amp;".join(f"{key}={quote(str(v), safe='')}" for key, v in (p or {}).items())
-    html = re.sub(r"(<body[^>]*>)", lambda x: x.group(1) + '{%% assign %s = "%s" %%}' % (UTM_VAR, value), html, count=1)
+    # utm_content goes in its own variable: a block's link adds the block's id to it
+    value = "&amp;".join(f"{key}={quote(str(v), safe='')}" for key, v in (p or {}).items() if key != "utm_content")
+    content = quote(str((p or {}).get("utm_content") or ""), safe="")
+    assigns = '{%% assign %s = "%s" %%}{%% assign %s = "%s" %%}' % (UTM_VAR, value, UTM_CONTENT_VAR, content)
+    html = re.sub(r"(<body[^>]*>)", lambda x: x.group(1) + assigns, html, count=1)
     return (tracking.tag_links(html, p) if p else html), n  # the header's and footer's own links
 
 

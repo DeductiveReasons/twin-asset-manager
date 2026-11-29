@@ -81,8 +81,10 @@ Python 3.12, standard library only (boto3 on AWS, which Lambda has). The page is
   email sends each block of its body first, as a Braze Content Block (only the ones Braze doesn't have this version
   of), then a template that is the header and footer around `{{content_blocks.${NAME}}}` for each block. A block is
   named once in Braze and keeps that name. Dividers and spacers stay in the template; custom-HTML emails go whole.
-- **One block, each email's own campaign id.** A shared block's links end `?{{tam_utm}}`, and each template begins
-  `{% assign tam_utm = "utm_source=email&utm_medium=email&utm_campaign=<campaign id>&utm_content=<msg id>&utm_id=<campaign id>" %}`,
+- **One block, each email's own campaign id.** A shared block's links end
+  `?{{tam_utm}}&utm_content={{tam_utm_content}}.<content block id>`, so a click says which email and which block
+  (`utm_content=msg_1a39f16a6137.cb_f3520be8e524`). Each template begins
+  `{% assign tam_utm = "utm_source=email&utm_medium=email&utm_campaign=<campaign id>&utm_id=<campaign id>" %}{% assign tam_utm_content = "<msg id>" %}`,
   so Braze fills in the tags of whichever email is being sent. With link tracking off the variable is empty. An
   email's own ending on a shared link (`?lid=...`) doesn't carry over to Braze.
 - **The pipeline.** With it on (the Braze destination's setting, on by default), anything Braze already has is sent

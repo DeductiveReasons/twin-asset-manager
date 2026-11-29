@@ -235,12 +235,12 @@ class Deliveries(Base):
         block, tpl = self.net.calls[-2]["body"], self.net.calls[-1]["body"]
         # the block: one row, its link ending with whichever email's tags; found under both emails' campaign ids
         self.assertEqual((block["name"], block["content"][:3], block["tags"]), (name, "<tr", ["cta", "CMP-001", "CMP-002"]))
-        self.assertIn('href="https://www.twinhealth.com/join?{{tam_utm}}"', block["content"])
+        self.assertIn('href="https://www.twinhealth.com/join{%% if tam_utm != blank %%}?{{tam_utm}}&amp;utm_content={{tam_utm_content}}.%s{%% endif %%}"' % cta["content_block_id"], block["content"])
         self.assertIn("In CMP-001, CMP-002", block["description"])
         # the template: points at its blocks, and sets this email's own tags for their links
         self.assertIn("{{content_blocks.${%s}}}" % name, tpl["body"])
         self.assertNotIn(">Join</a>", tpl["body"])
-        self.assertIn('{%% assign tam_utm = "utm_source=email&amp;utm_medium=email&amp;utm_campaign=CMP-001&amp;utm_content=%s&amp;utm_id=CMP-001" %%}' % a["id"], tpl["body"])
+        self.assertIn('{%% assign tam_utm = "utm_source=email&amp;utm_medium=email&amp;utm_campaign=CMP-001&amp;utm_id=CMP-001" %%}{%% assign tam_utm_content = "%s" %%}' % a["id"], tpl["body"])
         self.assertEqual((tpl["tags"], "Built out of 2 Content Blocks." in out[-1]["detail"]), (["CMP-001"], True))
         # the second email: the shared block is in Braze already, so only its own heading and its template go
         del self.net.calls[:]
